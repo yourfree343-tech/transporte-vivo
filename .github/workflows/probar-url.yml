@@ -7,9 +7,10 @@ jobs:
   ver:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          for U in ${{ inputs.urls }}; do
+      - env: { URLS: "${{ inputs.urls }}" }
+        run: |
+          for U in $URLS; do
             echo "== $U"
-            curl -sL -m 20 -A 'Mozilla/5.0' -o r.txt -w "HTTP %{http_code} %{size_download}B %{content_type}\n" "$U"
-            head -c 1500 r.txt; echo
+            curl -sL -m 20 -A 'Mozilla/5.0' -o r.txt -w "HTTP %{http_code} %{size_download}B %{content_type}\n" "$U" || echo "curl falló"
+            head -c 1500 r.txt || true; echo
           done
