@@ -101,7 +101,15 @@ def discover_fgc(feed):
 def clean(x):
     # nombres de Renfe con relleno interno: "Guadalajara        -Chamartín" -> "Guadalajara - Chamartín"
     x = re.sub(r"\s{2,}-\s*", " - ", x or "")
-    return re.sub(r"\s+", " ", x).strip()
+    x = re.sub(r"\s+", " ", x).strip()
+    # nombres en MAYÚSCULAS (Metro de Madrid): "PLAZA DE CASTILLA" -> "Plaza de Castilla"
+    if len(x) > 3 and x.upper() == x and re.search(r"[A-ZÁÉÍÓÚÑ]{3}", x):
+        small = {"de", "del", "la", "las", "el", "los", "y", "e", "a", "en"}
+        w = [p.capitalize() if i == 0 or p.lower() not in small else p.lower() for i, p in enumerate(x.lower().split(" "))]
+        x = " ".join(w)
+        x = re.sub(r"\b(T\d|Ii|Iii|Iv)\b", lambda m: m.group(1).upper(), x)
+        x = re.sub(r"([-(/])(\w)", lambda m: m.group(1) + m.group(2).upper(), x)
+    return x
 
 def secs(t):
     try:
