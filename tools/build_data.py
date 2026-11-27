@@ -133,6 +133,14 @@ def build_feed(feed, outdir):
     z = zipfile.ZipFile(io.BytesIO(raw))
     today = datetime.now(TZ).date()
     services = active_services(z, today)
+    stale = None
+    if not services and feed.get("allowStale"):
+        wd = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][today.weekday()]
+        ends = []
+        for r in read_csv(z, "calendar.txt"):
+            if r.get(wd) == "1": services.add(r["service_id"]); ends.append(r.get("end_date", ""))
+        stale = max(ends) if ends else "?"
+        log(f"  {feed['id']}: calendario caducado ({stale}); se usa el patrón de los {wd}")
     routes = {}
     for r in read_csv(z, "routes.txt"):
         col = (r.get("route_color") or "").strip()
@@ -227,7 +235,9 @@ def build_feed(feed, outdir):
     dump(os.path.join(base, "meta.json"), {"date": today.isoformat(), "buckets": n, "routes": used_routes, "stops": stops})
     for i in range(n):
         dump(os.path.join(base, "t", f"{i}.json"), tsh[i]); dump(os.path.join(base, "s", f"{i}.json"), ssh[i])
-    return {"date": today.isoformat(), "trips": len(stoptimes), "stops": len(stops), "buckets": n, "lines": len(lines)}
+    info = {"date": today.isoformat(), "trips": len(stoptimes), "stops": len(stops), "buckets": n, "lines": len(lines)}
+    if stale: info["stale"] = stale
+    return info
 
 def dump(path, obj):
     with open(path, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))

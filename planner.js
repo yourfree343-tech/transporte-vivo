@@ -270,9 +270,10 @@
     const now = window.__plT0 ?? nowSec(), leave = Math.round((it.dep - now) / 60);
     const legs = it.legs.map(l => l.type === 'walk' ? `🚶 ${mins(l.secs)}'` : `${ICON[feeds.get(l.fid).type] || ''}${chipOf(l)}`).join(' <span>›</span> ');
     const late = it.legs.filter(l => l.type === 'ride' && l.delay > 60);
+    const ref = it.legs.some(l => l.type === 'ride' && feeds.get(l.fid).timetable && feeds.get(l.fid).timetable.stale);
     return `<div class="it" data-i="${i}"><div class="top"><b>${fmtT(it.dep)} → ${fmtT(it.arr)}</b><span class="du">${durTxt(it.arr - it.dep)}</span></div>
       <div class="legs">${legs}</div>
-      <div class="meta">${leave <= 0 ? 'Sal ya' : `Sal en ${leave} min`} · ${it.rides - 1 ? (it.rides - 1) + ' transbordo' + (it.rides > 2 ? 's' : '') : 'directo'}${late.length ? ' · ' + late.map(l => delayTxt(l.delay)).join(' ') : ''}</div></div>`;
+      <div class="meta">${leave <= 0 ? 'Sal ya' : `Sal en ${leave} min`} · ${it.rides - 1 ? (it.rides - 1) + ' transbordo' + (it.rides > 2 ? 's' : '') : 'directo'}${late.length ? ' · ' + late.map(l => delayTxt(l.delay)).join(' ') : ''}${ref ? ' · ≈ Metro según horario de referencia' : ''}</div></div>`;
   }
   function showIt(it, from, to) {
     SHEET.set('half'); setTimeout(() => drawIt(it), 350);

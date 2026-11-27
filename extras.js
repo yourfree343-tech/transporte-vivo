@@ -118,6 +118,11 @@
     const now = nowSec();
     const cards = await Promise.all(FAVS.map(async fv => {
       if (!feeds.has(fv.feed)) return '';
+      if (feeds.get(fv.feed).liveArrivals === 'crtm') {
+        const lv = await liveCRTM(fv.feed, fv.sid);
+        if (lv && lv.length) return `<div class="fav" data-f="${fv.feed}" data-s="${esc(fv.sid)}"><h4><span>⭐ ${esc(fv.name)}</span><span class="muted">🟢 en directo</span></h4>` +
+          lv.slice(0, 3).map(x => `<div class="mini"><span class="tm">${minsTo(x.t)}</span>${chip(fv.feed, x.rid, x.line)}<span class="hd">${esc(titleCase(x.dest))}</span></div>`).join('') + `</div>`;
+      }
       const deps = (await TT.departures(fv.feed, fv.sid)) || [];
       const next = deps.map(([t, tid, rid, hd, hw]) => { const tu = TT.delay(fv.feed, tid); return { t, rid, hd, hw, d: tu ? tu.delay : null }; }).filter(x => x.t + (x.d || 0) >= now - 30).slice(0, 3);
       return `<div class="fav" data-f="${fv.feed}" data-s="${esc(fv.sid)}"><h4><span>⭐ ${esc(fv.name)}</span><span class="muted">${ICON[feeds.get(fv.feed).type] || ''}</span></h4>` +
@@ -202,15 +207,48 @@
     res.querySelectorAll('.trip').forEach(el => el.onclick = () => { if (el.dataset.v) { select(el.dataset.v); flyVisible(vehicles.get(el.dataset.v).cur, 14); } });
   }
 
+  // ======================= LLEGADAS EN DIRECTO (CRTM: Metro y Metro Ligero) =======================
+  const BRIDGE = 'https://transporte-vivo.vercel.app/api/proxy?url=';
+  const liveCache = new Map();
+  const crtmCode = sid => { const m = /(?:par|est|acc)_(\d+)_(\d+)/.exec(sid); return m ? `${m[1]}_${m[2]}` : null; };
+  window.liveCRTM = (fid, sid) => {
+    const code = crtmCode(sid); if (!code) return Promise.resolve(null);
+    const c = liveCache.get(code); if (c && Date.now() - c.t < 20000) return c.p;
+    const url = `https://www.crtm.es/widgets/api/GetStopsTimes.php?codStop=${code}&type=1&orderBy=2&stopTimesByIti=3`;
+    const p = fetch(BRIDGE + encodeURIComponent(url), { cache: 'no-store', signal: AbortSignal.timeout(12000) }).then(r => r.ok ? r.json() : null).then(j => {
+      let arr = j && j.stopTimes && j.stopTimes.times && j.stopTimes.times.Time; if (!arr) return [];
+      if (!Array.isArray(arr)) arr = [arr];
+      const md = TT.stopsOf(fid), byShort = {};
+      if (md) for (const rid in md.routes) byShort[md.routes[rid][0]] = rid;
+      return arr.map(x => ({ line: x.line.shortDescription, rid: byShort[x.line.shortDescription], dest: x.destination, t: Date.parse(x.time), mode: x.line.codMode }))
+        .filter(x => x.t && x.t > Date.now() - 30000).sort((a, b) => a.t - b.t);
+    }).catch(() => null);
+    liveCache.set(code, { t: Date.now(), p }); return p;
+  };
+  const titleCase = s => String(s || '').toLowerCase().replace(/(^|[\s\-(\/])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  const minsTo = t => { const m = Math.round((t - Date.now()) / 60000); return m <= 0 ? '<b class="ontime">Llegando</b>' : `<b>${m} min</b>`; };
+  async function fillLive(el, fid, sid) {
+    const list = await liveCRTM(fid, sid); if (!el.isConnected) return;
+    if (list == null) { el.innerHTML = '<p class="muted">No he podido consultar los próximos trenes en directo ahora mismo.</p>'; return; }
+    if (!list.length) { el.innerHTML = '<p class="muted">El Consorcio no anuncia trenes ahora mismo en esta estación.</p>'; return; }
+    const seen = {}, rows = list.filter(x => { const k = x.line + x.dest; seen[k] = (seen[k] || 0) + 1; return seen[k] <= 2; }).slice(0, 10);
+    el.innerHTML = `<div class="sect">🟢 Próximos trenes en directo</div>` + rows.map(x => `<div class="dep"><span class="tm" style="min-width:64px">${minsTo(x.t)}</span>${chip(fid, x.rid, x.line)}<span class="hd">${esc(titleCase(x.dest))}</span><span class="muted">${fmtT(nowSec() + Math.round((x.t - Date.now()) / 1000))}</span></div>`).join('') +
+      `<p class="muted" style="font-size:12px;margin-top:6px">Tiempos de llegada anunciados por el Consorcio de Transportes de Madrid.</p>`;
+  }
+
   // ======================= ENGANCHES CON LA FICHA =======================
   HOOKS.vehicleExtra = (fid, rid) => { highlight(fid, rid); return alertsFor(fid, rid).slice(0, 3).map(alertHTML).join(''); };
   HOOKS.stationHead = (fid, sid) => `<button class="star ${isFav(fid, sid) ? 'on' : ''}" id="favBtn" aria-label="Favorita">${isFav(fid, sid) ? '⭐' : '☆'}</button>`;
   HOOKS.stationExtra = (fid, sid) => {
     clearHi();
     const a = alertsFor(fid, null, sid).slice(0, 3).map(alertHTML).join('');
-    return a + `<div class="row"><button class="btn" id="goFrom">🟢 Salir desde aquí</button><button class="btn" id="goTo">🏁 Ir hasta aquí</button></div>`;
+    const f = feeds.get(fid);
+    const live = f && f.liveArrivals === 'crtm' ? `<div id="liveArr" data-f="${fid}" data-s="${esc(sid)}"><p class="muted">Consultando próximos trenes en directo…</p></div>` : '';
+    const stale = f && f.timetable && f.timetable.stale ? `<p class="muted" style="font-size:12px">Debajo: horario de referencia del Consorcio (última versión abierta, vigente hasta ${f.timetable.stale.replace(/(\d{4})(\d{2})(\d{2})/, '$3/$2/$1')}).</p>` : '';
+    return a + `<div class="row"><button class="btn" id="goFrom">🟢 Salir desde aquí</button><button class="btn" id="goTo">🏁 Ir hasta aquí</button></div>` + live + stale;
   };
   HOOKS.afterRender = d => {
+    const la = d.querySelector('#liveArr'); if (la && !la._busy) { la._busy = 1; fillLive(la, la.dataset.f, la.dataset.s); }
     const fb = d.querySelector('#favBtn');
     if (fb && selStation) fb.onclick = () => {
       const { feed, stop } = selStation, s = TT.stop(feed, stop);
