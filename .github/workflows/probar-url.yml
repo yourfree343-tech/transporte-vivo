@@ -1,0 +1,15 @@
+name: Probar URLs
+on:
+  workflow_dispatch:
+    inputs:
+      urls: { description: 'URLs separadas por espacios', required: true }
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for U in ${{ inputs.urls }}; do
+            echo "== $U"
+            curl -sL -m 20 -A 'Mozilla/5.0' -o r.txt -w "HTTP %{http_code} %{size_download}B %{content_type}\n" "$U"
+            head -c 1500 r.txt; echo
+          done
