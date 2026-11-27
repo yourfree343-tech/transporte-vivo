@@ -1,0 +1,15 @@
+name: Inspeccionar GTFS
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: 'URL del GTFS', required: true }
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sL -o g.zip "${{ inputs.url }}" -w "HTTP %{http_code} %{size_download}B %{url_effective}\n"
+          unzip -l g.zip | tail -20
+          for f in feed_info calendar calendar_dates frequencies routes agency; do echo "== $f"; unzip -p g.zip "$f.txt" 2>/dev/null | head -6; done
+          echo "== fechas calendar_dates (min/max)"; unzip -p g.zip calendar_dates.txt 2>/dev/null | cut -d, -f2 | sort | sed -n '2p;$p'
+          echo "== stop_times primeras"; unzip -p g.zip stop_times.txt | head -3
