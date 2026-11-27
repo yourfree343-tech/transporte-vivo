@@ -164,7 +164,7 @@
       <div class="sect">Operadores <button id="allBtn">Todos</button></div>
       <div id="feeds"></div>
       <div id="foot">Toca un vehículo o una estación para ver horarios y retrasos. Datos abiertos de Renfe, Open Data Euskadi, CTB y cada operador. Mapa © OpenStreetMap. <a href="https://github.com/yourfree343-tech/transporte-vivo">Código</a>
-        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 2.4 · publicada __BUILD__<span id="verData"></span></div></div>
+        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 2.5 · publicada __BUILD__<span id="verData"></span></div></div>
     </div>
     <div id="detail"></div>
   </div>
@@ -462,6 +462,7 @@ function select(id) {
   else { showHome(true); if (was) SHEET.set('peek'); hook('home'); }
   renderDetail();
 }
+const esc0 = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function fmtT(sec) { sec = ((sec % 86400) + 86400) % 86400; return String(Math.floor(sec / 3600)).padStart(2, '0') + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0'); }
 function nowSec() { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Madrid' })); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); }
 function delayTxt(d) { if (d == null) return ''; const m = Math.round(d / 60); return m > 0 ? `<span class="late">+${m} min</span>` : `<span class="ontime">Puntual</span>`; }
@@ -521,12 +522,13 @@ async function renderStation(token) {
   if (token !== detailToken) return;
   const now = nowSec();
   const live = new Map(); for (const v of vehicles.values()) if (v.feed === fid && v.trip) live.set(v.trip, v.id);
-  const list = (deps || []).map(([t, tid, rid, hd]) => { const tu = TT.delay(fid, tid, tid); return { t, tid, rid, hd, d: tu ? tu.delay : null }; })
+  const list = (deps || []).map(([t, tid, rid, hd, hw]) => { const tu = TT.delay(fid, tid, tid); return { t, tid, rid, hd, hw, d: tu ? tu.delay : null }; })
     .filter(x => x.t + (x.d || 0) >= now - 60).slice(0, 20);
   const body = $('body'), keep = body.scrollTop;
   d.innerHTML = head + `<div class="sect">Próximas salidas</div>` +
-    (list.length ? list.map(x => `<div class="dep" data-trip="${x.tid}"><span class="tm">${fmtT(x.t)}</span>${chip(fid, x.rid)}<span class="hd">${x.hd || ''}</span>${x.d != null ? delayTxt(x.d) : ''}${live.has(x.tid) ? '<span class="live-dot" title="Está en el mapa"></span>' : ''}</div>`).join('')
+    (list.length ? list.map(x => `<div class="dep" data-trip="${x.tid}"><span class="tm">${x.hw ? '≈' : ''}${fmtT(x.t)}</span>${chip(fid, x.rid)}<span class="hd">${x.hd || ''}</span>${x.d != null ? delayTxt(x.d) : ''}${x.hw ? `<span class="muted" style="white-space:nowrap">cada ${Math.round(x.hw / 60)} min</span>` : ''}${live.has(x.tid) ? '<span class="live-dot" title="Está en el mapa"></span>' : ''}</div>`).join('')
       : `<p class="muted">${f.timetable ? 'No quedan salidas hoy.' : 'Este operador no publica horarios.'}</p>`) +
+    (list.some(x => x.hw) ? `<p class="muted" style="margin-top:8px">≈ Horario oficial por frecuencia: ${esc0(f.name)} publica cada cuánto pasa el tren, no la hora exacta ni su posición en directo.</p>` : '') +
     (list.some(x => live.has(x.tid)) ? `<p class="muted" style="margin-top:10px"><span class="live-dot" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>Toca una salida con punto verde para ver el tren en el mapa.</p>` : '');
   body.scrollTop = keep; hook('afterRender', d);
   $('closeBtn').onclick = () => select(null);

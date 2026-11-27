@@ -119,9 +119,9 @@
     const cards = await Promise.all(FAVS.map(async fv => {
       if (!feeds.has(fv.feed)) return '';
       const deps = (await TT.departures(fv.feed, fv.sid)) || [];
-      const next = deps.map(([t, tid, rid, hd]) => { const tu = TT.delay(fv.feed, tid); return { t, rid, hd, d: tu ? tu.delay : null }; }).filter(x => x.t + (x.d || 0) >= now - 30).slice(0, 3);
+      const next = deps.map(([t, tid, rid, hd, hw]) => { const tu = TT.delay(fv.feed, tid); return { t, rid, hd, hw, d: tu ? tu.delay : null }; }).filter(x => x.t + (x.d || 0) >= now - 30).slice(0, 3);
       return `<div class="fav" data-f="${fv.feed}" data-s="${esc(fv.sid)}"><h4><span>⭐ ${esc(fv.name)}</span><span class="muted">${ICON[feeds.get(fv.feed).type] || ''}</span></h4>` +
-        (next.length ? next.map(x => `<div class="mini"><span class="tm">${fmtT(x.t)}</span>${chip(fv.feed, x.rid)}<span class="hd">${esc(x.hd)}</span>${x.d != null ? delayTxt(x.d) : ''}</div>`).join('') : `<div class="muted">${TT.stopsOf(fv.feed) ? 'Sin más salidas hoy' : 'Cargando…'}</div>`) + `</div>`;
+        (next.length ? next.map(x => `<div class="mini"><span class="tm">${x.hw ? '≈' : ''}${fmtT(x.t)}</span>${chip(fv.feed, x.rid)}<span class="hd">${esc(x.hd)}</span>${x.d != null ? delayTxt(x.d) : ''}</div>`).join('') : `<div class="muted">${TT.stopsOf(fv.feed) ? 'Sin más salidas hoy' : 'Cargando…'}</div>`) + `</div>`;
     }));
     box.innerHTML = `<div class="sect">Tus estaciones</div>` + cards.join('');
   }

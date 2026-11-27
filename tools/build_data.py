@@ -149,6 +149,24 @@ def build_feed(feed, outdir):
         t = secs(r.get("departure_time") or r.get("arrival_time") or "")
         if t is None: continue
         stoptimes.setdefault(tid, []).append((int(r.get("stop_sequence") or 0), r["stop_id"], t))
+    # horarios por frecuencia (metro): "un tren cada X min entre A y B" → un viaje por cada paso
+    headway = {}
+    freqs = list(read_csv(z, "frequencies.txt"))
+    if freqs:
+        templates = set()
+        for r in freqs:
+            tid = r.get("trip_id")
+            if tid not in stoptimes: continue
+            st0 = sorted(stoptimes[tid]); t0 = st0[0][2]
+            a, b, h = secs(r.get("start_time", "")), secs(r.get("end_time", "")), int(float(r.get("headway_secs") or 0))
+            if a is None or b is None or h <= 0: continue
+            templates.add(tid)
+            for start in range(a, b, h):
+                nid = f"{tid}@{start}"
+                stoptimes[nid] = [(q, sid, t - t0 + start) for q, sid, t in st0]
+                trips[nid] = list(trips[tid]); headway[nid] = h
+        for tid in templates: stoptimes.pop(tid, None)
+        log(f"  {feed['id']}: frecuencias expandidas → {len(headway)} viajes")
     used = set()
     for tid, lst in stoptimes.items():
         lst.sort(); used.update(s for _, s, _ in lst)
@@ -163,14 +181,14 @@ def build_feed(feed, outdir):
     for tid, lst in stoptimes.items():
         rid, head, short = trips[tid]
         if not head and lst: head = stops.get(lst[-1][1], [""])[0]
-        rec = [rid, head, short, [[s, t] for _, s, t in lst]]
+        rec = [rid, head, short, [[s, t] for _, s, t in lst]] + ([headway[tid]] if tid in headway else [])
         tsh[bucket(tid, n)][tid] = rec
         # alias por número de tren (p. ej. "#23526") para cuando el tiempo real usa otro id de viaje
         num = short or (re.findall(r"\d{4,6}", tid) or [None])[0]
         if num: tsh[bucket("#" + num, n)].setdefault("#" + num, tid)
         for i, (_, s, t) in enumerate(lst):
             if i == len(lst) - 1: continue  # última parada: no es una salida
-            ssh[bucket(s, n)].setdefault(s, []).append([t, tid, rid, head])
+            ssh[bucket(s, n)].setdefault(s, []).append([t, tid, rid, head] + ([headway[tid]] if tid in headway else []))
     for d in ssh:
         for v in d.values(): v.sort()
     base = os.path.join(outdir, "data", feed["id"])
