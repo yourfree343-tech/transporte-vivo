@@ -20,7 +20,7 @@ UA = {"User-Agent": "TransporteVivo/1.0 (+github pages)"}
 MAX_ZIP = 300 * 1024 * 1024
 PALETTE = ["#0d9488", "#9333ea", "#c2410c", "#0369a1", "#be123c", "#4d7c0f", "#a16207", "#1d4ed8", "#db2777", "#047857"]
 
-def get(url, timeout=120):
+def get(url, timeout=300):
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read(MAX_ZIP)
@@ -201,7 +201,7 @@ def active_services(z, day):
             (act.add if r.get("exception_type") == "1" else act.discard)(r["service_id"])
     return act
 
-def bucket(key, n): return zlib.crc32(key.encode()) % n
+def bucket(key, n): return zlib.crc32(key.encode()) % max(n, 1)
 
 SEARCH = []
 
@@ -236,7 +236,7 @@ def build_feed(feed, outdir):
         stoptimes.setdefault(tid, []).append((int(r.get("stop_sequence") or 0), r["stop_id"], t))
     # horarios por frecuencia (metro): "un tren cada X min entre A y B" → un viaje por cada paso
     headway = {}
-    freqs = list(read_csv(z, "frequencies.txt"))
+    freqs = [] if feed.get("stopsOnly") else list(read_csv(z, "frequencies.txt"))
     if freqs:
         templates = set()
         for r in freqs:
@@ -261,9 +261,9 @@ def build_feed(feed, outdir):
             try: stops[r["stop_id"]] = [clean(r.get("stop_name", "")), round(float(r["stop_lat"]), 5), round(float(r["stop_lon"]), 5)]
             except Exception: pass
     total = sum(len(v) for v in stoptimes.values())
-    n = max(1, -(-total // 15000))
-    tsh = [dict() for _ in range(n)]; ssh = [dict() for _ in range(n)]
-    for tid, lst in stoptimes.items():
+    n = 0 if feed.get("stopsOnly") else max(1, -(-total // 15000))
+    tsh = [dict() for _ in range(max(n, 1))]; ssh = [dict() for _ in range(max(n, 1))]
+    for tid, lst in ([] if feed.get("stopsOnly") else stoptimes.items()):
         rid, head, short = trips[tid]
         if not head and lst: head = stops.get(lst[-1][1], [""])[0]
         rec = [rid, head, short, [[s, t] for _, s, t in lst]] + ([headway[tid]] if tid in headway else [])
@@ -310,7 +310,7 @@ def build_feed(feed, outdir):
     os.makedirs(os.path.join(outdir, "data", feed["id"]), exist_ok=True)
     dump(os.path.join(outdir, "data", feed["id"], "lines.json"), lines)
     dump(os.path.join(base, "meta.json"), {"date": today.isoformat(), "buckets": n, "routes": used_routes, "stops": stops})
-    for i in range(n):
+    for i in range(n if n else 0):
         dump(os.path.join(base, "t", f"{i}.json"), tsh[i]); dump(os.path.join(base, "s", f"{i}.json"), ssh[i])
     if feed.get("type") == "auto":
         import collections
@@ -320,6 +320,7 @@ def build_feed(feed, outdir):
     lats = [v[1] for v in stops.values()]; lons = [v[2] for v in stops.values()]
     for sid, v in stops.items(): SEARCH.append([v[0], feed["id"], sid, v[1], v[2]])
     info = {"date": today.isoformat(), "trips": len(stoptimes), "stops": len(stops), "buckets": n, "lines": len(lines)}
+    if feed.get("stopsOnly"): info["stopsOnly"] = True
     if lats: info["bbox"] = [round(min(lats), 3), round(min(lons), 3), round(max(lats), 3), round(max(lons), 3)]
     info["kb"] = round(sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(base) for fn in fns) / 1024)
     if stale: info["stale"] = stale

@@ -211,9 +211,9 @@
   // ======================= LLEGADAS EN DIRECTO (CRTM: Metro y Metro Ligero) =======================
   const BRIDGE = 'https://transporte-vivo.vercel.app/api/proxy?url=';
   const liveCache = new Map();
-  const crtmCode = sid => { const m = /(?:par|est|acc)_(\d+)_(\d+)/.exec(sid); return m ? `${m[1]}_${m[2]}` : null; };
+  const crtmCode = (sid, fid) => { const m = /(?:par|est|acc)_(\d+)_(\w+)/.exec(sid); if (m) return `${m[1]}_${m[2]}`; const mode = (feeds.get(fid) || {}).crtmMode; return mode && /^\w+$/.test(sid) ? `${mode}_${sid}` : null; };
   window.liveCRTM = (fid, sid) => {
-    const code = crtmCode(sid); if (!code) return Promise.resolve(null);
+    const code = crtmCode(sid, fid); if (!code) return Promise.resolve(null);
     const c = liveCache.get(code); if (c && Date.now() - c.t < 20000) return c.p;
     const url = `https://www.crtm.es/widgets/api/GetStopsTimes.php?codStop=${code}&type=1&orderBy=2&stopTimesByIti=3`;
     const p = fetch(BRIDGE + encodeURIComponent(url), { cache: 'no-store', signal: AbortSignal.timeout(12000) }).then(r => r.ok ? r.json() : null).then(j => {
@@ -231,9 +231,10 @@
   async function fillLive(el, fid, sid) {
     const list = await liveCRTM(fid, sid); if (!el.isConnected) return;
     if (list == null) { el.innerHTML = '<p class="muted">No he podido consultar los próximos trenes en directo ahora mismo.</p>'; return; }
-    if (!list.length) { el.innerHTML = '<p class="muted">El Consorcio no anuncia trenes ahora mismo en esta estación.</p>'; return; }
+    const bus = (feeds.get(fid) || {}).type === 'bus';
+    if (!list.length) { el.innerHTML = `<p class="muted">El Consorcio no anuncia ${bus ? 'autobuses' : 'trenes'} ahora mismo en esta ${bus ? 'parada' : 'estación'}.</p>`; return; }
     const seen = {}, rows = list.filter(x => { const k = x.line + x.dest; seen[k] = (seen[k] || 0) + 1; return seen[k] <= 2; }).slice(0, 10);
-    el.innerHTML = `<div class="sect">🟢 Próximos trenes en directo</div>` + rows.map(x => `<div class="dep"><span class="tm" style="min-width:64px">${minsTo(x.t)}</span>${chip(fid, x.rid, x.line)}<span class="hd">${esc(titleCase(x.dest))}</span><span class="muted">${fmtT(nowSec() + Math.round((x.t - Date.now()) / 1000))}</span></div>`).join('') +
+    el.innerHTML = `<div class="sect">🟢 Próximos ${bus ? 'autobuses' : 'trenes'} en directo</div>` + rows.map(x => `<div class="dep"><span class="tm" style="min-width:64px">${minsTo(x.t)}</span>${chip(fid, x.rid, x.line)}<span class="hd">${esc(titleCase(x.dest))}</span><span class="muted">${fmtT(nowSec() + Math.round((x.t - Date.now()) / 1000))}</span></div>`).join('') +
       `<p class="muted" style="font-size:12px;margin-top:6px">Tiempos de llegada anunciados por el Consorcio de Transportes de Madrid.</p>`;
   }
 
@@ -244,7 +245,7 @@
     clearHi();
     const a = alertsFor(fid, null, sid).slice(0, 3).map(alertHTML).join('');
     const f = feeds.get(fid);
-    const live = f && f.liveArrivals === 'crtm' ? `<div id="liveArr" data-f="${fid}" data-s="${esc(sid)}"><p class="muted">Consultando próximos trenes en directo…</p></div>` : '';
+    const live = f && f.liveArrivals === 'crtm' ? `<div id="liveArr" data-f="${fid}" data-s="${esc(sid)}"><p class="muted">Consultando en directo…</p></div>` : '';
     const stale = f && f.timetable && f.timetable.stale ? `<p class="muted" style="font-size:12px">Debajo: horario de referencia del Consorcio (última versión abierta, vigente hasta ${f.timetable.stale.replace(/(\d{4})(\d{2})(\d{2})/, '$3/$2/$1')}).</p>` : '';
     return a + `<div class="row"><button class="btn" id="goFrom">🟢 Salir desde aquí</button><button class="btn" id="goTo">🏁 Ir hasta aquí</button></div>` + live + stale;
   };

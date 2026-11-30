@@ -93,7 +93,7 @@
     if (dist(from.ll, to.ll) > 15000) ['renfe-cercanias', 'renfe-ld'].forEach(x => need.add(x));
     // las redes de autobús muy grandes solo entran si el origen o el destino son paradas suyas
     const own = new Set([...from.refs, ...to.refs].map(r => r.fid));
-    const okFeed = id => { const f = feeds.get(id); return f && f.timetable && (own.has(id) || f.type !== 'bus' || (f.timetable.kb || 0) < 12000); };
+    const okFeed = id => { const f = feeds.get(id); return f && f.timetable && !f.timetable.stopsOnly && (own.has(id) || f.type !== 'bus' || (f.timetable.kb || 0) < 12000); };
     await Promise.all([...need].filter(okFeed).map(id => TT.ensure(id)));
     const stops = allStops().filter(s => okFeed(s.fid));
     const near = (ll, m) => stops.filter(s => dist(ll, s.ll) <= m);

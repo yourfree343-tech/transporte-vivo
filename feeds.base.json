@@ -110,9 +110,10 @@
     "color": "#1e5aa8",
     "format": "none",
     "gtfs": "https://www.arcgis.com/sharing/rest/content/items/868df0e58fca47e79b942902dffd7da0/data",
-    "allowStale": true,
     "liveArrivals": "crtm",
-    "lazy": true
+    "lazy": true,
+    "stopsOnly": true,
+    "crtmMode": 6
   },
   {
     "id": "crtm-interurbanos",

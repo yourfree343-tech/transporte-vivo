@@ -164,7 +164,7 @@
       <div class="sect">Operadores <button id="allBtn">Todos</button></div>
       <div id="feeds"></div>
       <div id="foot">Toca un vehículo o una estación para ver horarios y retrasos. Datos abiertos de Renfe, Open Data Euskadi, CTB y cada operador. Mapa © OpenStreetMap. <a href="https://github.com/yourfree343-tech/transporte-vivo">Código</a>
-        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 3.0 · publicada __BUILD__<span id="verData"></span></div></div>
+        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 3.1 · publicada __BUILD__<span id="verData"></span></div></div>
     </div>
     <div id="detail"></div>
   </div>
@@ -525,6 +525,7 @@ async function renderStation(token) {
   const list = (deps || []).map(([t, tid, rid, hd, hw]) => { const tu = TT.delay(fid, tid, tid); return { t, tid, rid, hd, hw, d: tu ? tu.delay : null }; })
     .filter(x => x.t + (x.d || 0) >= now - 60).slice(0, 20);
   const body = $('body'), keep = body.scrollTop;
+  if (f.timetable && f.timetable.stopsOnly) { const body = $('body'), keep = body.scrollTop; d.innerHTML = head; body.scrollTop = keep; hook('afterRender', d); $('closeBtn').onclick = () => select(null); return; }
   d.innerHTML = head + `<div class="sect">${f.timetable && f.timetable.stale ? 'Horario de referencia' : 'Próximas salidas'}</div>` +
     (list.length ? list.map(x => `<div class="dep" data-trip="${x.tid}"><span class="tm">${x.hw ? '≈' : ''}${fmtT(x.t)}</span>${chip(fid, x.rid)}<span class="hd">${x.hd || ''}</span>${x.d != null ? delayTxt(x.d) : ''}${x.hw ? `<span class="muted" style="white-space:nowrap">cada ${Math.round(x.hw / 60)} min</span>` : ''}${live.has(x.tid) ? '<span class="live-dot" title="Está en el mapa"></span>' : ''}</div>`).join('')
       : `<p class="muted">${f.timetable ? 'No quedan salidas hoy.' : 'Este operador no publica horarios.'}</p>`) +
@@ -547,7 +548,7 @@ const TT = (() => {
   const meta = new Map(), shards = new Map(), delays = new Map(), loading = new Map();
   async function json(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
   async function shard(fid, kind, key) {
-    const m = meta.get(fid); if (!m) return null;
+    const m = meta.get(fid); if (!m || !m.buckets) return null;
     const k = `${m.src || fid}/${kind}/${crc32(key) % m.buckets}`;
     if (!shards.has(k)) shards.set(k, json(`data/${k}.json`).catch(() => ({})));
     return shards.get(k);
