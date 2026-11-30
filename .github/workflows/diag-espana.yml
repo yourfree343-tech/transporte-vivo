@@ -1,0 +1,38 @@
+name: Diagnóstico toda España
+on: workflow_dispatch
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i playwright@1 && npx playwright install --with-deps webkit
+      - run: |
+          cat > t.mjs <<'JS'
+          import { webkit, devices } from 'playwright';
+          const b = await webkit.launch(); const ctx = await b.newContext({ ...devices['iPhone 13'] }); const pg = await ctx.newPage();
+          pg.on('pageerror', e => console.log('ERROR JS', e.message));
+          const sizes = {}; pg.on('response', async r => { if (r.url().includes('/data/')) { const k = r.url().split('/data/')[1].split('/')[0]; const l = +(r.headers()['content-length'] || 0); sizes[k] = (sizes[k] || 0) + l; } });
+          const t0 = Date.now();
+          await pg.goto('https://yourfree343-tech.github.io/transporte-vivo/?t=' + Date.now(), { waitUntil: 'load' });
+          await pg.waitForTimeout(15000);
+          console.log('APERTURA', JSON.stringify(await pg.evaluate(() => ({ feeds: feeds.size, vehicles: vehicles.size, metas: [...feeds.keys()].filter(k => TT.stopsOf(k)).length, version: document.getElementById('ver').innerText }))), 'datos descargados KB', Math.round(Object.values(sizes).reduce((a, b) => a + b, 0) / 1024));
+          const station = async (fid, re) => {
+            await pg.evaluate(async ([fid, re]) => { const md = await TT.ensure(fid); const sid = Object.keys(md.stops).find(k => new RegExp(re, 'i').test(md.stops[k][0])); selectStation(fid, sid, true); return 0; }, [fid, re]);
+            await pg.waitForTimeout(7000);
+            console.log('PARADA', fid, re, JSON.stringify(await pg.evaluate(() => document.getElementById('detail').innerText.slice(0, 380))));
+          };
+          await station('emt-madrid', '^Cibeles');
+          await station('crtm-interurbanos', 'Moncloa');
+          await station('crtm-urbanos', 'Alcal');
+          await pg.evaluate(() => { SEARCHIDX.load(); return 0; }); await pg.waitForTimeout(6000);
+          for (const [a, z] of [['Plaça de Catalunya', 'Sant Joan Despí'], ['Xàtiva', 'Universitat Politècnica'], ['Plaça d\'Espanya', 'Aeroport'], ['Sol', 'Leganés']]) {
+            await pg.evaluate(([a, z]) => { Planner.setFrom(a); Planner.setTo(z); return 0; }, [a, z]);
+            await pg.waitForTimeout(25000);
+            console.log('TRAYECTO', a, '->', z, JSON.stringify(await pg.evaluate(() => document.getElementById('detail').innerText.slice(0, 420))));
+          }
+          console.log('TAMAÑOS KB', JSON.stringify(Object.fromEntries(Object.entries(sizes).map(([k, v]) => [k, Math.round(v / 1024)]))));
+          await b.close();
+          JS
+          node t.mjs
