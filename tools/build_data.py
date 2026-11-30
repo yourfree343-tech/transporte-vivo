@@ -97,6 +97,73 @@ def discover_fgc(feed):
     if g and not feed.get("gtfs"): feed["gtfs"] = g[0]
     log(f"FGC: tiempo real {'sí' if feed.get('url') else 'no'} · horarios {'sí' if feed.get('gtfs') else 'no'}")
 
+# ---------- descubrimiento: catálogo Mobility Database (solo España, sin registro) ----------
+CATALOG = "https://files.mobilitydatabase.org/feeds_v2.csv"
+SKIP_PROVIDERS = re.compile(r"renfe|r[ée]gion occitanie|consorcio regional de transportes de madrid crtm (commuter|light rail|intercity|madrid city)|empresa municipal de transportes de madrid", re.I)
+def fold(x):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", x or "") if unicodedata.category(c) != "Mn").lower()
+def slug(x): return re.sub(r"[^a-z0-9]+", "-", fold(x)).strip("-")[:40]
+def short_name(provider):
+    p = re.sub(r"\s*\(.*?\)", "", provider or "").strip()
+    p = re.sub(r"\s+(S\.?A\.?U?\.?|S\.L\.?)$", "", p).strip()
+    return p[:48]
+
+NICE = {"tld-4324": "EMT Palma", "mdb-795": "EMT València", "mdb-2141": "TIB Mallorca", "tld-767": "Guaguas Municipales (Las Palmas de G.C.)",
+        "mdb-787": "TITSA Tenerife", "mdb-892": "AMB Barcelona (bus)", "mdb-2926": "Autobusos interurbans de Catalunya", "mdb-1870": "Bus interurbano Comunitat Valenciana",
+        "tld-4890": "Rober Granada", "mdb-1003": "TRAM Barcelona (Baix Llobregat)", "mdb-1004": "TRAM Barcelona (Besòs)", "mdb-1039": "TRAM Alicante",
+        "mdb-3645": "iryo", "mdb-3522": "Los Reginas (ferry Santander)", "mdb-3081": "Reus Transport", "mdb-1316": "La Burundesa", "mdb-3508": "ArroyoBus (Valladolid)",
+        "mdb-3648": "Laguna de Duero (bus)", "mdb-3640": "Zaratán (bus)", "mdb-3181": "Río Shopping Bus (Valladolid)", "mdb-3455": "RíoBUS"}
+
+def discover_catalog(existing):
+    try: rows = list(csv.DictReader(io.StringIO(get(CATALOG, 120).decode("utf-8"))))
+    except Exception as e: log("Catálogo:", e); return []
+    es = [r for r in rows if r.get("location.country_code") == "ES" and r.get("status") == "active" and (r.get("urls.authentication_type") or "0") == "0"]
+    rt = {}
+    for r in es:
+        if r.get("data_type") == "gtfs_rt" and r.get("static_reference"):
+            for ref in r["static_reference"].split("|"):
+                d = rt.setdefault(ref.strip(), {})
+                for et in (r.get("entity_type") or "").split("|"):
+                    d[et.strip()] = r.get("urls.direct_download")
+    base_names = [fold(re.sub(r"\(.*?\)", "", f.get("name", ""))) for f in existing]
+    names = list(base_names)
+    urls = {f.get("gtfs") for f in existing} | {f.get("url") for f in existing}
+    out = []
+    for r in es:
+        if r.get("data_type") != "gtfs": continue
+        prov, url = r.get("provider") or "", r.get("urls.direct_download") or ""
+        if not url or url in urls or SKIP_PROVIDERS.search(prov): continue
+        stop = {"empresa", "municipal", "de", "del", "transportes", "transports", "consorcio", "la", "el", "area", "s.a", "sa", "sl", "autobuses", "autobusos", "urbanos", "urbans", "transporte", "interurbanos", "interurbans", "intercity", "generalitat", "regional", "bus", "tren", "metro"}
+        sig = [w for w in re.findall(r"[a-z0-9]+", fold(short_name(prov))) if w not in stop]
+        key = sig[0] if sig else ""
+        if len(key) > 3 and any(re.search(r"\b" + re.escape(key) + r"\b", n) for n in base_names): continue   # ya lo tenemos (p. ej. Bizkaibus de Euskadi)
+        frt = rt.get(r["id"], {})
+        if frt.get("vp") and frt["vp"] in urls: continue
+        muni = r.get("location.municipality") or ""
+        nice = NICE.get(r["id"]) or (short_name(prov) + (f" ({muni})" if muni and fold(muni) not in fold(prov) and len(short_name(prov).split()) <= 3 else ""))
+        f = {"id": "mdb-" + slug(nice), "name": nice,
+             "type": "auto", "color": PALETTE[len(out) % len(PALETTE)], "format": "pb" if frt.get("vp") else "none", "gtfs": url, "source": r["id"], "lazy": True}
+        if frt.get("vp"): f["url"] = frt["vp"]; f["interval"] = 30
+        if frt.get("tu"): f["tripUpdates"] = frt["tu"]
+        if frt.get("sa"): f["alerts"] = frt["sa"]
+        if any(x["id"] == f["id"] for x in out): f["id"] += "-" + r["id"].split("-")[-1]
+        out.append(f); names.append(fold(f["name"]))
+    # posiciones en directo cuyo horario no es abierto (p. ej. AUCORSA Córdoba)
+    statics = {r["id"] for r in es if r.get("data_type") == "gtfs"}
+    for ref, d in rt.items():
+        if ref in statics or not d.get("vp") or d["vp"] in urls or not d["vp"].startswith("http") or "#" in d["vp"]: continue
+        r = next((x for x in es if x.get("urls.direct_download") == d["vp"]), None)
+        if not r or SKIP_PROVIDERS.search(r.get("provider") or ""): continue
+        if any(f.get("url") == d["vp"] for f in out): continue
+        if any(fold(short_name(r["provider"])).split(" ")[0] in n for n in base_names): continue
+        muni = r.get("location.municipality") or ""
+        nm = {"mdb-3625": "AUCORSA Córdoba"}.get(r["id"]) or (short_name(r["provider"]) + (f" ({muni})" if muni else ""))
+        out.append({"id": "mdb-" + slug(nm), "name": nm, "type": "bus",
+                    "color": PALETTE[len(out) % len(PALETTE)], "format": "pb", "url": d["vp"], "tripUpdates": d.get("tu"), "alerts": d.get("sa"), "interval": 30})
+    log(f"Catálogo: {len(out)} operadores nuevos de España")
+    return out
+
 # ---------- GTFS ----------
 def clean(x):
     # nombres de Renfe con relleno interno: "Guadalajara        -Chamartín" -> "Guadalajara - Chamartín"
@@ -135,6 +202,8 @@ def active_services(z, day):
     return act
 
 def bucket(key, n): return zlib.crc32(key.encode()) % n
+
+SEARCH = []
 
 def build_feed(feed, outdir):
     raw = get(feed["gtfs"])
@@ -243,7 +312,16 @@ def build_feed(feed, outdir):
     dump(os.path.join(base, "meta.json"), {"date": today.isoformat(), "buckets": n, "routes": used_routes, "stops": stops})
     for i in range(n):
         dump(os.path.join(base, "t", f"{i}.json"), tsh[i]); dump(os.path.join(base, "s", f"{i}.json"), ssh[i])
+    if feed.get("type") == "auto":
+        import collections
+        cnt = collections.Counter(str(used_routes[k][3]) for k in used_routes)
+        top = cnt.most_common(1)[0][0] if cnt else "3"
+        feed["type"] = {"0": "tranvia", "1": "metro", "2": "tren", "3": "bus", "4": "ferry", "5": "tranvia", "7": "tren", "11": "bus", "12": "tren"}.get(top) or ("tren" if top.startswith("1") else "bus")
+    lats = [v[1] for v in stops.values()]; lons = [v[2] for v in stops.values()]
+    for sid, v in stops.items(): SEARCH.append([v[0], feed["id"], sid, v[1], v[2]])
     info = {"date": today.isoformat(), "trips": len(stoptimes), "stops": len(stops), "buckets": n, "lines": len(lines)}
+    if lats: info["bbox"] = [round(min(lats), 3), round(min(lons), 3), round(max(lats), 3), round(max(lons), 3)]
+    info["kb"] = round(sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(base) for fn in fns) / 1024)
     if stale: info["stale"] = stale
     return info
 
@@ -258,6 +336,7 @@ def main():
             try: discover_fgc(f)
             except Exception as e: log("FGC:", e)
     feeds += discover_euskadi({f.get("url") for f in feeds}, feeds)
+    feeds += discover_catalog(feeds)
     os.makedirs(OUT, exist_ok=True)
     for f in feeds:
         if not f.get("gtfs"): continue
@@ -273,7 +352,13 @@ def main():
         f.pop("shareTimetable", None)
     for f in feeds: f.pop("gtfs", None); f.pop("discover", None)
     feeds = [f for f in feeds if f.get("url") or f.get("timetable")]
+    for f in feeds:
+        if f.get("type") == "auto": f["type"] = "bus"
     dump(os.path.join(OUT, "feeds.json"), feeds)
+    # índice ligero para buscar paradas de toda España sin cargar cada red
+    os.makedirs(os.path.join(OUT, "data"), exist_ok=True)
+    dump(os.path.join(OUT, "data", "search.json"), SEARCH)
+    log(f"índice de búsqueda: {len(SEARCH)} paradas, {os.path.getsize(os.path.join(OUT, 'data', 'search.json')) // 1024} KB")
     log(f"feeds.json con {len(feeds)} operadores")
     try:
         m = json.load(open(os.path.join(OUT, "data", "renfe-cercanias", "meta.json"), encoding="utf-8"))

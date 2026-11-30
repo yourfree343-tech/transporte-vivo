@@ -51,7 +51,8 @@
     "color": "#f97316",
     "format": "pb",
     "discover": "fgc",
-    "interval": 30
+    "interval": 30,
+    "gtfs": "https://www.fgc.cat/google/google_transit.zip"
   },
   {
     "id": "metro-bilbao",
@@ -87,7 +88,9 @@
     "color": "#0891b2",
     "format": "pb",
     "url": "https://gtfs.emtmalaga.es/GTFSRTapi/api/vehicleposition",
-    "interval": 20
+    "interval": 20,
+    "gtfs": "https://gtfs.emtmalaga.es/GTFS/google_transit.zip",
+    "tripUpdates": "https://gtfs.emtmalaga.es/GTFSRTapi/api/tripupdate"
   },
   {
     "id": "emt-fuenlabrada",
@@ -96,6 +99,41 @@
     "color": "#16a34a",
     "format": "pb",
     "url": "https://api.control.optibus.co/opendata/v1/gtfs-rt/vehicle-positions?uid=c-5cfcd2d1",
-    "interval": 20
+    "interval": 20,
+    "gtfs": "https://api.control.optibus.co/opendata/v1/gtfs?uid=c-5cfcd2d1",
+    "tripUpdates": "https://api.control.optibus.co/opendata/v1/gtfs-rt/trip-updates?uid=c-5cfcd2d1"
+  },
+  {
+    "id": "emt-madrid",
+    "name": "EMT Madrid",
+    "type": "bus",
+    "color": "#1e5aa8",
+    "format": "none",
+    "gtfs": "https://www.arcgis.com/sharing/rest/content/items/868df0e58fca47e79b942902dffd7da0/data",
+    "allowStale": true,
+    "liveArrivals": "crtm",
+    "lazy": true
+  },
+  {
+    "id": "crtm-interurbanos",
+    "name": "Autobuses interurbanos (Comunidad de Madrid)",
+    "type": "bus",
+    "color": "#4caf50",
+    "format": "none",
+    "gtfs": "http://crtm.maps.arcgis.com/sharing/rest/content/items/885399f83408473c8d815e40c5e702b7/data",
+    "allowStale": true,
+    "liveArrivals": "crtm",
+    "lazy": true
+  },
+  {
+    "id": "crtm-urbanos",
+    "name": "Autobuses urbanos (Comunidad de Madrid)",
+    "type": "bus",
+    "color": "#d32f2f",
+    "format": "none",
+    "gtfs": "https://www.arcgis.com/sharing/rest/content/items/357e63c2904f43aeb5d8a267a64346d8/data",
+    "allowStale": true,
+    "liveArrivals": "crtm",
+    "lazy": true
   }
 ]

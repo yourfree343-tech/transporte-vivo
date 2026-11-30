@@ -164,7 +164,7 @@
       <div class="sect">Operadores <button id="allBtn">Todos</button></div>
       <div id="feeds"></div>
       <div id="foot">Toca un vehículo o una estación para ver horarios y retrasos. Datos abiertos de Renfe, Open Data Euskadi, CTB y cada operador. Mapa © OpenStreetMap. <a href="https://github.com/yourfree343-tech/transporte-vivo">Código</a>
-        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 2.7 · publicada __BUILD__<span id="verData"></span></div></div>
+        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 3.0 · publicada __BUILD__<span id="verData"></span></div></div>
     </div>
     <div id="detail"></div>
   </div>
@@ -535,6 +535,7 @@ async function renderStation(token) {
   d.querySelectorAll('[data-trip]').forEach(el => el.onclick = () => { const vid = live.get(el.dataset.trip); if (vid) { select(vid); flyVisible(vehicles.get(vid).cur, 14); } });
 }
 function selectStation(fid, sid, fly) {
+  if (!TT.stopsOf(fid)) { TT.ensure(fid).then(m => { if (m) selectStation(fid, sid, fly); }); return; }
   selected = null; follow = false; selStation = { feed: fid, stop: sid }; $('detail')._scrolled = false; $('detail').dataset.st = '';
   showHome(false); $('body').scrollTop = 0; if (SHEET.state === 'peek') SHEET.set('half');
   const s = TT.stop(fid, sid); if (fly && s) flyVisible([s[1], s[2]], Math.max(map.getZoom(), 14));
@@ -543,7 +544,7 @@ function selectStation(fid, sid, fly) {
 
 // ---------- horarios (datos generados cada noche) ----------
 const TT = (() => {
-  const meta = new Map(), shards = new Map(), delays = new Map();
+  const meta = new Map(), shards = new Map(), delays = new Map(), loading = new Map();
   async function json(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
   async function shard(fid, kind, key) {
     const m = meta.get(fid); if (!m) return null;
@@ -553,8 +554,10 @@ const TT = (() => {
   }
   return {
     init(list) {
+      // redes "ligeras" (tren, metro…) se cargan al abrir; las grandes de autobús, solo cuando hacen falta
+      const favFeeds = (() => { try { return new Set([...JSON.parse(localStorage.getItem('tv-favs') || '[]').map(x => x.feed), ...JSON.parse(localStorage.getItem('tv-favlines') || '[]').map(x => x.feed)]); } catch { return new Set(); } })();
       for (const f of list) {
-        if (f.timetable) { const src = f.timetable.source || f.id; json(`data/${src}/meta.json`).then(m => { m.src = src; meta.set(f.id, m); dispatchEvent(new Event('tt-meta')); }).catch(() => {}); }
+        if (f.timetable && (!f.lazy || favFeeds.has(f.id))) this.ensure(f.id);
         if (f.tripUpdates) {
           const tick = () => FeedsClient.tripUpdates(f).then(m => { delays.set(f.id, m); if (selected || selStation) renderDetail(); }).catch(() => {}).finally(() => setTimeout(tick, 30000));
           setTimeout(tick, 1500);
@@ -565,6 +568,14 @@ const TT = (() => {
     stop: (fid, sid) => { const m = meta.get(fid); return m ? m.stops[sid] : null; },
     stopName: (fid, sid) => { const m = meta.get(fid); return (m && m.stops[sid] && m.stops[sid][0]) || sid; },
     stopsOf: fid => meta.get(fid),
+    ensure(fid) {
+      const f = feeds.get(fid); if (!f || !f.timetable) return Promise.resolve(null);
+      if (!loading.has(fid)) { const src = f.timetable.source || fid; loading.set(fid, json(`data/${src}/meta.json`).then(m => { m.src = src; meta.set(fid, m); dispatchEvent(new Event('tt-meta')); return m; }).catch(() => { loading.delete(fid); return null; })); }
+      return loading.get(fid);
+    },
+    // redes cuya zona toca este punto o esta caja [s, w, n, e]
+    feedsAt(lat, lon, pad = 0.02) { return [...feeds.values()].filter(f => { const b = f.timetable && f.timetable.bbox; return b && lat >= b[0] - pad && lat <= b[2] + pad && lon >= b[1] - pad && lon <= b[3] + pad; }).map(f => f.id); },
+    feedsIn(bb) { return [...feeds.values()].filter(f => { const b = f.timetable && f.timetable.bbox; return b && !(b[2] < bb[0] || b[0] > bb[2] || b[3] < bb[1] || b[1] > bb[3]); }).map(f => f.id); },
     async trip(fid, tid, label) {
       if (!meta.has(fid)) return null;
       if (tid) { const s = await shard(fid, 't', tid); if (s && Array.isArray(s[tid])) return { id: tid, rec: s[tid] }; }
@@ -585,27 +596,39 @@ function crc32(str) { const b = new TextEncoder().encode(str); let c = 0xFFFFFFF
 // búsqueda
 const q = $('q'), results = $('results'); let hits = [], hi = 0;
 const fold = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const SEARCHIDX = (() => { let data = null, p = null; return {
+  get() { if (!p) p = fetch('data/search.json').then(r => r.ok ? r.json() : []).then(d => { data = d; dispatchEvent(new Event('tt-meta')); return d; }).catch(() => { p = null; return []; }); return data; },
+  load() { this.get(); return p; },
+}; })();
 function doSearch() {
   const raw = q.value.trim(); $('clear').style.display = raw ? 'block' : 'none';
   if (!raw) { results.style.display = 'none'; return; }
   const words = fold(raw).split(/\s+/).filter(Boolean);
   const match = txt => { const t = fold(txt); return words.every(w => t.includes(w)); };
   hits = [];
-  const seenMd = new Set(), seenName = new Set(), st = [];
-  for (const [fid] of feeds) { const md = TT.stopsOf(fid); if (!md || seenMd.has(md)) continue; seenMd.add(md);
-    for (const sid in md.stops) { const nm = md.stops[sid][0];
-      if (match(nm) && !seenName.has(fid + nm)) { seenName.add(fid + nm); st.push({ station: true, feed: fid, sid, name: nm, score: fold(nm).indexOf(words[0]) }); } } }
+  const seenName = new Set(), st = [];
+  const idx = SEARCHIDX.get();
+  if (idx) {
+    for (const [nm, fid, sid, la, lo] of idx) {
+      const f = feeds.get(fid); if (!f) continue;
+      const k = fid + nm + Math.round(la * 50) + Math.round(lo * 50);
+      if (seenName.has(k) || !match(nm)) continue; seenName.add(k);
+      st.push({ station: true, feed: fid, sid, name: nm, score: fold(nm).indexOf(words[0]) + (f.type === 'bus' ? 2 : 0) });
+      if (st.length > 400) break;
+    }
+  }
+  const seenMd = new Set();
   st.sort((x, y) => (x.score - y.score) || x.name.length - y.name.length);
   hits.push(...st.slice(0, 25));
   hits.push(...(HOOKS.searchLines ? HOOKS.searchLines(words, match) : []));
   hits.push(...[...vehicles.values()].filter(v => match(`${v.route} ${v.label} ${v.trip}`)).slice(0, 15));
-  hi = 0; drawHits(seenMd.size === 0);
+  hi = 0; drawHits(!idx);
 }
 q.addEventListener('input', doSearch);
 // cuando terminan de llegar estaciones, se actualiza la búsqueda que esté abierta
 let ttTimer = null;
 addEventListener('tt-meta', () => { clearTimeout(ttTimer); ttTimer = setTimeout(() => { if (q.value.trim() && results.style.display === 'block') doSearch(); }, 250); });
-q.addEventListener('focus', () => { document.body.classList.add('searching'); setTimeout(() => q.select(), 0); if (q.value) doSearch(); });
+q.addEventListener('focus', () => { SEARCHIDX.load(); document.body.classList.add('searching'); setTimeout(() => q.select(), 0); if (q.value) doSearch(); });
 q.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== q) document.body.classList.remove('searching'); }, 250));
 function drawHits(loading) {
   results.style.display = 'block';
@@ -650,6 +673,11 @@ $('locate').onclick = () => {
 };
 if (innerWidth < 600) map.setView([40.0, -3.7], 5);
 setInterval(renderFeeds, 5000);
+map.on('moveend', () => {
+  if (map.getZoom() < 11) return;
+  const b = map.getBounds();
+  TT.feedsIn([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]).filter(id => feeds.get(id).on).slice(0, 12).forEach(id => TT.ensure(id));
+});
 setInterval(() => { if (selStation && feeds.get(selStation.feed)?.liveArrivals) renderDetail(); }, 30000);
 </script>
 <script src="extras.js"></script>

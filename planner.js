@@ -52,7 +52,9 @@
   // agrupa por nombre y cercanía (≤ 800 m): "Chamartín" de Cercanías y de AVE es el mismo sitio
   function places(q) {
     const words = fold(q).split(/\s+/).filter(Boolean); if (!words.length) return [];
-    const hits = allStops().filter(s => { const n = fold(s.name); return words.every(w => n.includes(w)); });
+    const idx = SEARCHIDX.get();
+    const src = idx ? idx.map(([name, fid, sid, la, lo]) => ({ fid, sid, name, ll: [la, lo], type: (feeds.get(fid) || {}).type })).filter(s => feeds.has(s.fid)) : allStops();
+    const hits = src.filter(s => { const n = fold(s.name); return words.every(w => n.includes(w)); });
     const groups = [];
     for (const s of hits) {
       const g = groups.find(g => fold(g.name) === fold(s.name) && dist(g.ll, s.ll) < 800);
@@ -60,8 +62,9 @@
       groups.push({ name: s.name, ll: s.ll, refs: [s] });
     }
     const w0 = words[0];
-    groups.sort((a, b) => (fold(a.name).indexOf(w0) - fold(b.name).indexOf(w0)) || a.name.length - b.name.length);
-    return groups.slice(0, 15);
+    const rank = g => g.refs.some(r => r.type !== 'bus') ? 0 : 1; // primero estaciones de tren/metro, luego paradas de bus
+    groups.sort((a, b) => (fold(a.name).indexOf(w0) - fold(b.name).indexOf(w0)) || rank(a) - rank(b) || a.name.length - b.name.length);
+    return groups.slice(0, 20);
   }
   const nets = g => [...new Set(g.refs.map(r => feeds.get(r.fid).name.replace(/ \(Euskadi\)/, '')))].slice(0, 2).join(' · ');
 
@@ -86,10 +89,16 @@
 
   // ---------- búsqueda de trayectos (rondas: 0, 1 y 2 transbordos) ----------
   async function route(from, to, t0) {
-    const stops = allStops();
+    const need = new Set([...from.refs, ...to.refs].map(r => r.fid).concat(TT.feedsAt(from.ll[0], from.ll[1]), TT.feedsAt(to.ll[0], to.ll[1])));
+    if (dist(from.ll, to.ll) > 15000) ['renfe-cercanias', 'renfe-ld'].forEach(x => need.add(x));
+    // las redes de autobús muy grandes solo entran si el origen o el destino son paradas suyas
+    const own = new Set([...from.refs, ...to.refs].map(r => r.fid));
+    const okFeed = id => { const f = feeds.get(id); return f && f.timetable && (own.has(id) || f.type !== 'bus' || (f.timetable.kb || 0) < 12000); };
+    await Promise.all([...need].filter(okFeed).map(id => TT.ensure(id)));
+    const stops = allStops().filter(s => okFeed(s.fid));
     const near = (ll, m) => stops.filter(s => dist(ll, s.ll) <= m);
     // redes que intervienen: las del origen y destino, más Cercanías y AV/LD si son lejos
-    const fids = new Set([...from.refs, ...to.refs].map(r => r.fid));
+    const fids = new Set([...from.refs, ...to.refs].map(r => r.fid).filter(okFeed));
     for (const s of near(from.ll, 1200).concat(near(to.ll, 1200))) fids.add(s.fid);
     if (dist(from.ll, to.ll) > 15000) for (const id of ['renfe-cercanias', 'renfe-ld']) if (TT.stopsOf(id)) fids.add(id);
     const data = new Map();
@@ -206,18 +215,23 @@
       P.field = key; const q = inp.value.trim();
       const list = q.length >= 2 && !(P[key] && placeLabel(P[key]) === inp.value) ? places(q) : [];
       const items = (key === 'from' && (!q || /mi ub|ubic/i.test(q)) ? [{ here: true, name: 'Mi ubicación' }] : []).concat(list);
-      if (!items.length) { sug.style.display = 'none'; return; }
+      if (!items.length) {
+        if (q.length >= 2 && !SEARCHIDX.get()) { sug._items = []; sug.style.top = (inp.closest('.pf').offsetTop + 52) + 'px'; sug.innerHTML = '<div class="muted">Cargando estaciones y paradas de toda España…</div>'; sug.style.display = 'block'; return; }
+        if (q.length >= 2 && !(P[key] && placeLabel(P[key]) === inp.value)) { sug._items = []; sug.style.top = (inp.closest('.pf').offsetTop + 52) + 'px'; sug.innerHTML = '<div class="muted">No encuentro esa estación o parada</div>'; sug.style.display = 'block'; return; }
+        sug.style.display = 'none'; return;
+      }
       sug._items = items;
       sug.style.top = (inp.closest('.pf').offsetTop + 52) + 'px';
       sug.innerHTML = items.map((g, i) => g.here ? `<div data-i="${i}">📍 <b>Mi ubicación</b><small>Paradas cercanas a ti</small></div>` : `<div data-i="${i}">🚉 ${esc(g.name)}<small>${esc(nets(g))}</small></div>`).join('');
       sug.style.display = 'block';
     };
     const wire = (inp, key) => {
-      inp.addEventListener('focus', () => { document.body.classList.add('planning'); if (SHEET.state !== 'full') SHEET.set('full'); setTimeout(() => inp.select(), 0); show(inp, key); });
+      inp.addEventListener('focus', () => { SEARCHIDX.load(); document.body.classList.add('planning'); if (SHEET.state !== 'full') SHEET.set('full'); setTimeout(() => inp.select(), 0); show(inp, key); });
       inp.addEventListener('input', () => { P[key] = null; refreshGo(); show(inp, key); });
       inp.addEventListener('blur', () => setTimeout(() => { if (!sug.contains(document.activeElement)) sug.style.display = 'none'; }, 200));
     };
     wire($('plFrom'), 'from'); wire($('plTo'), 'to');
+    addEventListener('tt-meta', () => { const a = document.activeElement; if (a && (a.id === 'plFrom' || a.id === 'plTo') && a.value.trim().length >= 2) show(a, a.id === 'plFrom' ? 'from' : 'to'); });
     sug.addEventListener('pointerdown', e => e.preventDefault());
     sug.addEventListener('click', async e => {
       const el = e.target.closest('[data-i]'); if (!el) return;

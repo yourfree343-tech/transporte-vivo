@@ -118,6 +118,7 @@
     const now = nowSec();
     const cards = await Promise.all(FAVS.map(async fv => {
       if (!feeds.has(fv.feed)) return '';
+      await TT.ensure(fv.feed);
       if (feeds.get(fv.feed).liveArrivals === 'crtm') {
         const lv = await liveCRTM(fv.feed, fv.sid);
         if (lv && lv.length) return `<div class="fav" data-f="${fv.feed}" data-s="${esc(fv.sid)}"><h4><span>⭐ ${esc(fv.name)}</span><span class="muted">🟢 en directo</span></h4>` +
