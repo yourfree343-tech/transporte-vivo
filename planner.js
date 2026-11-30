@@ -342,6 +342,7 @@
   }
   HOOKS.home = (prev => () => { itLayer.clearLayers(); if (prev) prev(); })(HOOKS.home);
   window.Planner = {
+    get state() { return P; },
     setFrom(name) { const g = places(name).find(x => fold(x.name) === fold(name)) || places(name)[0]; if (!g) return; P.from = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plFrom').value = placeLabel(P.from); refreshGo(); SHEET.set('full'); $('plTo').focus(); },
     setTo(name) { const g = places(name).find(x => fold(x.name) === fold(name)) || places(name)[0]; if (!g) return; P.to = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plTo').value = placeLabel(P.to); refreshGo(); if (P.from) run(); else { SHEET.set('full'); $('plFrom').focus(); } },
   };
