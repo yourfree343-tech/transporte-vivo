@@ -189,6 +189,10 @@
     // fuera las opciones peores: otra sale igual o más tarde, llega igual o antes y con no más transbordos
     const good = out.filter(a => !out.some(b => b !== a && b.dep >= a.dep && b.arr <= a.arr && b.rides <= a.rides && (b.dep > a.dep || b.arr < a.arr || b.rides < a.rides)));
     // y las que tardan muchísimo más que la mejor (p. ej. 8 h cuando hay una de 3 h)
+    const crow = dist(from.ll, to.ll), sane = Math.max(3600, crow / 20000 * 3600 * 3 + 3600);
+    const good2 = good.filter(x => x.arr - x.dep <= sane);
+    if (!good2.length && good.length) { out.length = 0; return []; }
+    good.length = 0; good.push(...good2);
     const minDur = Math.min(...good.map(x => x.arr - x.dep));
     return good.filter(x => x.arr - x.dep <= minDur * 1.8 + 1800).sort((a, b) => a.dep - b.dep).slice(0, 5);
   }
@@ -266,7 +270,7 @@
     const saved = SAVED.some(s => s.key === tripKey(from, to));
     d.innerHTML = head + `<div class="sub">Salidas desde ahora · horarios oficiales de hoy con retrasos en directo</div>
       <div class="row"><button class="btn ${saved ? 'on' : ''}" id="plSave">${saved ? '⭐ Trayecto guardado' : '☆ Guardar este trayecto'}</button></div>` +
-      (its.length ? its.map((it, i) => itCard(it, i)).join('') : `<p class="muted" style="margin-top:12px">No encuentro cómo llegar hoy con los horarios publicados (como mucho con 2 transbordos). Prueba con otra estación cercana.</p>`);
+      (its.length ? its.map((it, i) => itCard(it, i)).join('') : `<p class="muted" style="margin-top:12px">No encuentro una forma razonable de llegar hoy con los horarios abiertos (como mucho con 2 transbordos). Puede que falte alguna red que no publica sus datos en abierto (por ejemplo, el Metro de Barcelona o el de Valencia). Prueba con otra estación cercana.</p>`);
     $('closeBtn').onclick = () => select(null);
     $('plSave').onclick = () => {
       const k = tripKey(from, to);
