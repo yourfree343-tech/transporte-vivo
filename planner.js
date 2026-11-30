@@ -2,6 +2,10 @@
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fold = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  // forma "de búsqueda": Pl./Plaça/Plaza = pl, Av./Avinguda/Avenida = av, C/Carrer/Calle = c, sin "de", "d'", "del"…
+  const ABBR = { plaza: 'pl', placa: 'pl', pza: 'pl', pl: 'pl', plz: 'pl', avenida: 'av', avinguda: 'av', avda: 'av', av: 'av', calle: 'c', carrer: 'c', c: 'c', cl: 'c', estacion: 'est', estacio: 'est', est: 'est', san: 'sant', sant: 'sant', santa: 'sta', sta: 'sta' };
+  const STOP = new Set(['de', 'del', 'd', 'la', 'el', 'l', 'les', 'los', 'las', 'els', 'i', 'y']);
+  const keyWords = x => fold(x).replace(/[.'’\/,()\-]/g, ' ').split(/\s+/).filter(w => w && !STOP.has(w)).map(w => ABBR[w] || w);
   const R = 6371000, rad = Math.PI / 180;
   const dist = (a, b) => { const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad; const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
   const WALK = 1.1;           // m/s, paso tranquilo
@@ -53,10 +57,10 @@
   // punto de referencia para desempatar nombres repetidos: el otro extremo del viaje o lo que se ve en el mapa
   const nearOf = key => { const o = P[key === 'from' ? 'to' : 'from']; if (o && o.ll) return o.ll; try { const c = map.getCenter(); return [c.lat, c.lng]; } catch { return null; } };
   function places(q, near) {
-    const words = fold(q).split(/\s+/).filter(Boolean); if (!words.length) return [];
+    const words = keyWords(q); if (!words.length) return [];
     const idx = SEARCHIDX.get();
     const src = idx ? idx.map(([name, fid, sid, la, lo]) => ({ fid, sid, name, ll: [la, lo], type: (feeds.get(fid) || {}).type })).filter(s => feeds.has(s.fid)) : allStops();
-    const hits = src.filter(s => { const n = fold(s.name); return words.every(w => n.includes(w)); });
+    const hits = src.filter(s => { const n = keyWords(s.name); return words.every(w => n.some(x => x.startsWith(w) || (w.length > 3 && x.includes(w)))); });
     const groups = [];
     for (const s of hits) {
       const g = groups.find(g => fold(g.name) === fold(s.name) && dist(g.ll, s.ll) < 800);
@@ -67,7 +71,8 @@
     const rank = g => g.refs.some(r => r.type !== 'bus') ? 0 : 1; // primero estaciones de tren/metro, luego paradas de bus
     if (near) for (const g of groups) g.km = dist(near, g.ll) / 1000;
     const far = g => near && g.km > 60 ? 1 : 0; // lo cercano primero: "Plaça d'Espanya" de Barcelona antes que la de un pueblo de Lleida
-    groups.sort((a, b) => (fold(a.name).indexOf(w0) - fold(b.name).indexOf(w0)) || far(a) - far(b) || rank(a) - rank(b) || a.name.length - b.name.length || (a.km || 0) - (b.km || 0));
+    const pos = g => Math.max(0, keyWords(g.name).findIndex(x => x.startsWith(w0)));
+    groups.sort((a, b) => (pos(a) - pos(b)) || far(a) - far(b) || rank(a) - rank(b) || a.name.length - b.name.length || (a.km || 0) - (b.km || 0));
     return groups.slice(0, 20);
   }
   const nets = g => [...new Set(g.refs.map(r => feeds.get(r.fid).name.replace(/ \(Euskadi\)/, '')))].slice(0, 2).join(' · ');
