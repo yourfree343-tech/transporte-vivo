@@ -50,7 +50,9 @@
     return out;
   }
   // agrupa por nombre y cercanía (≤ 800 m): "Chamartín" de Cercanías y de AVE es el mismo sitio
-  function places(q) {
+  // punto de referencia para desempatar nombres repetidos: el otro extremo del viaje o lo que se ve en el mapa
+  const nearOf = key => { const o = P[key === 'from' ? 'to' : 'from']; if (o && o.ll) return o.ll; try { const c = map.getCenter(); return [c.lat, c.lng]; } catch { return null; } };
+  function places(q, near) {
     const words = fold(q).split(/\s+/).filter(Boolean); if (!words.length) return [];
     const idx = SEARCHIDX.get();
     const src = idx ? idx.map(([name, fid, sid, la, lo]) => ({ fid, sid, name, ll: [la, lo], type: (feeds.get(fid) || {}).type })).filter(s => feeds.has(s.fid)) : allStops();
@@ -63,7 +65,9 @@
     }
     const w0 = words[0];
     const rank = g => g.refs.some(r => r.type !== 'bus') ? 0 : 1; // primero estaciones de tren/metro, luego paradas de bus
-    groups.sort((a, b) => (fold(a.name).indexOf(w0) - fold(b.name).indexOf(w0)) || rank(a) - rank(b) || a.name.length - b.name.length);
+    if (near) for (const g of groups) g.km = dist(near, g.ll) / 1000;
+    const far = g => near && g.km > 60 ? 1 : 0; // lo cercano primero: "Plaça d'Espanya" de Barcelona antes que la de un pueblo de Lleida
+    groups.sort((a, b) => (fold(a.name).indexOf(w0) - fold(b.name).indexOf(w0)) || far(a) - far(b) || rank(a) - rank(b) || a.name.length - b.name.length || (a.km || 0) - (b.km || 0));
     return groups.slice(0, 20);
   }
   const nets = g => [...new Set(g.refs.map(r => feeds.get(r.fid).name.replace(/ \(Euskadi\)/, '')))].slice(0, 2).join(' · ');
@@ -217,7 +221,7 @@
     const sug = $('plSug');
     const show = (inp, key) => {
       P.field = key; const q = inp.value.trim();
-      const list = q.length >= 2 && !(P[key] && placeLabel(P[key]) === inp.value) ? places(q) : [];
+      const list = q.length >= 2 && !(P[key] && placeLabel(P[key]) === inp.value) ? places(q, nearOf(key)) : [];
       const items = (key === 'from' && (!q || /mi ub|ubic/i.test(q)) ? [{ here: true, name: 'Mi ubicación' }] : []).concat(list);
       if (!items.length) {
         if (q.length >= 2 && !SEARCHIDX.get()) { sug._items = []; sug.style.top = (inp.closest('.pf').offsetTop + 52) + 'px'; sug.innerHTML = '<div class="muted">Cargando estaciones y paradas de toda España…</div>'; sug.style.display = 'block'; return; }
@@ -226,7 +230,7 @@
       }
       sug._items = items;
       sug.style.top = (inp.closest('.pf').offsetTop + 52) + 'px';
-      sug.innerHTML = items.map((g, i) => g.here ? `<div data-i="${i}">📍 <b>Mi ubicación</b><small>Paradas cercanas a ti</small></div>` : `<div data-i="${i}">🚉 ${esc(g.name)}<small>${esc(nets(g))}</small></div>`).join('');
+      sug.innerHTML = items.map((g, i) => g.here ? `<div data-i="${i}">📍 <b>Mi ubicación</b><small>Paradas cercanas a ti</small></div>` : `<div data-i="${i}">🚉 ${esc(g.name)}<small>${esc(nets(g))}${g.km >= 20 ? ' · a ' + Math.round(g.km) + ' km' : ''}</small></div>`).join('');
       sug.style.display = 'block';
     };
     const wire = (inp, key) => {
@@ -343,8 +347,8 @@
   HOOKS.home = (prev => () => { itLayer.clearLayers(); if (prev) prev(); })(HOOKS.home);
   window.Planner = {
     get state() { return P; },
-    setFrom(name) { const g = places(name).find(x => fold(x.name) === fold(name)) || places(name)[0]; if (!g) return; P.from = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plFrom').value = placeLabel(P.from); refreshGo(); SHEET.set('full'); $('plTo').focus(); },
-    setTo(name) { const g = places(name).find(x => fold(x.name) === fold(name)) || places(name)[0]; if (!g) return; P.to = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plTo').value = placeLabel(P.to); refreshGo(); if (P.from) run(); else { SHEET.set('full'); $('plFrom').focus(); } },
+    setFrom(name) { const L = places(name, nearOf('from')), g = L.find(x => fold(x.name) === fold(name)) || L[0]; if (!g) return; P.from = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plFrom').value = placeLabel(P.from); refreshGo(); SHEET.set('full'); $('plTo').focus(); },
+    setTo(name) { const L = places(name, nearOf('to')), g = L.find(x => fold(x.name) === fold(name)) || L[0]; if (!g) return; P.to = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plTo').value = placeLabel(P.to); refreshGo(); if (P.from) run(); else { SHEET.set('full'); $('plFrom').focus(); } },
   };
   mount();
 })();
