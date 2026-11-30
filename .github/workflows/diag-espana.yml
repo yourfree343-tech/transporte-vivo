@@ -30,6 +30,7 @@ jobs:
           for (const [a, z, la, lo] of [['Plaça de Catalunya', 'Sant Joan Despí', 41.39, 2.16], ['Xàtiva', 'Universitat Politècnica', 39.2, -0.45], ['Plaça d\'Espanya', 'Aeroport', 41.39, 2.16], ['Sol', 'Leganés', 40.42, -3.7]]) {
             await pg.evaluate(([a, z, la, lo]) => { Planner.state.from = null; Planner.state.to = null; map.setView([la, lo], 12); Planner.setFrom(a); Planner.setTo(z); return 0; }, [a, z, la, lo]);
             await pg.waitForTimeout(25000);
+            console.log('LISTA', JSON.stringify(await pg.evaluate(([a, z]) => [Planner.find(a), Planner.find('Espanya'), Planner.find(z, 'to')], [a, z])));
             console.log('LUGARES', JSON.stringify(await pg.evaluate(() => [Planner.state.from, Planner.state.to].map(x => x && [x.name, x.ll.map(v => +v.toFixed(3)), x.refs.map(r => r.fid).slice(0, 4)]))));
             console.log('TRAYECTO', a, '->', z, JSON.stringify(await pg.evaluate(() => document.getElementById('detail').innerText.slice(0, 420))));
           }

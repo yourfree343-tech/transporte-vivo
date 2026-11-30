@@ -347,8 +347,9 @@
   HOOKS.home = (prev => () => { itLayer.clearLayers(); if (prev) prev(); })(HOOKS.home);
   window.Planner = {
     get state() { return P; },
-    setFrom(name) { const L = places(name, nearOf('from')), g = L.find(x => fold(x.name) === fold(name)) || L[0]; if (!g) return; P.from = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plFrom').value = placeLabel(P.from); refreshGo(); SHEET.set('full'); $('plTo').focus(); },
-    setTo(name) { const L = places(name, nearOf('to')), g = L.find(x => fold(x.name) === fold(name)) || L[0]; if (!g) return; P.to = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plTo').value = placeLabel(P.to); refreshGo(); if (P.from) run(); else { SHEET.set('full'); $('plFrom').focus(); } },
+    find(q, key = 'from') { return places(q, nearOf(key)).slice(0, 6).map(g => [g.name, nets(g), g.km && Math.round(g.km)]); },
+    setFrom(name) { const L = places(name, nearOf('from')), g = L.find(x => fold(x.name) === fold(name) && !(x.km > 60)) || L[0]; if (!g) return; P.from = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plFrom').value = placeLabel(P.from); refreshGo(); SHEET.set('full'); $('plTo').focus(); },
+    setTo(name) { const L = places(name, nearOf('to')), g = L.find(x => fold(x.name) === fold(name) && !(x.km > 60)) || L[0]; if (!g) return; P.to = { name: g.name, ll: g.ll, refs: g.refs.map(r => ({ fid: r.fid, sid: r.sid, ll: r.ll })) }; select(null); $('plTo').value = placeLabel(P.to); refreshGo(); if (P.from) run(); else { SHEET.set('full'); $('plFrom').focus(); } },
   };
   mount();
 })();
