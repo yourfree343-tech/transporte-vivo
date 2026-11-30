@@ -1,0 +1,22 @@
+name: Catálogo de fuentes España
+on: workflow_dispatch
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sL -o feeds.csv https://files.mobilitydatabase.org/feeds_v2.csv -w "HTTP %{http_code} %{size_download}B\n"
+          python3 - <<'PY'
+          import csv, collections
+          rows = list(csv.DictReader(open('feeds.csv', encoding='utf-8')))
+          print('columnas:', list(rows[0].keys()))
+          es = [r for r in rows if r.get('location.country_code') == 'ES']
+          print('España total:', len(es))
+          c = collections.Counter((r.get('data_type'), r.get('urls.authentication_type'), r.get('status')) for r in es)
+          for k, v in sorted(c.items(), key=lambda x: -x[1]): print(' ', k, v)
+          ok = [r for r in es if r.get('urls.authentication_type') in ('0', '') and r.get('status') not in ('deprecated', 'inactive')]
+          for t in ('gtfs', 'gtfs_rt'):
+              print(f'\n===== {t} sin registro =====')
+              for r in sorted([r for r in ok if r.get('data_type') == t], key=lambda r: (r.get('location.subdivision_name') or '', r.get('provider') or '')):
+                  print('|'.join([r.get('id',''), r.get('provider','')[:60], (r.get('name') or '')[:40], r.get('location.subdivision_name') or '', r.get('location.municipality') or '', r.get('entity_type') or '', r.get('urls.direct_download') or '', r.get('static_reference') or '', r.get('status') or '']))
+          PY
