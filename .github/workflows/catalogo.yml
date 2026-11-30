@@ -19,4 +19,10 @@ jobs:
               print(f'\n===== {t} sin registro =====')
               for r in sorted([r for r in ok if r.get('data_type') == t], key=lambda r: (r.get('location.subdivision_name') or '', r.get('provider') or '')):
                   print('|'.join([r.get('id',''), r.get('provider','')[:60], (r.get('name') or '')[:40], r.get('location.subdivision_name') or '', r.get('location.municipality') or '', r.get('entity_type') or '', r.get('urls.direct_download') or '', r.get('static_reference') or '', r.get('status') or '']))
+          import re
+          print('\n===== Castilla-La Mancha (todas) =====')
+          K = re.compile(r'mancha|toledo|albacete|ciudad real|guadalajara|cuenca|talavera|puertollano|tomelloso|alc[aá]zar|valdepe[nñ]as|azuqueca|hell[ií]n|villarrobledo', re.I)
+          for r in es:
+              if K.search(' '.join(str(v) for v in r.values())):
+                  print('|'.join([r.get('id',''), r.get('data_type',''), r.get('provider','')[:60], r.get('location.subdivision_name') or '', r.get('location.municipality') or '', 'auth=' + (r.get('urls.authentication_type') or ''), r.get('status') or '', r.get('urls.direct_download') or '']))
           PY
