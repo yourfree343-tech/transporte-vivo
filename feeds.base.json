@@ -79,7 +79,8 @@
     "color": "#2563eb",
     "format": "pb",
     "url": "https://opendata.euskadi.eus/transport/moveuskadi/dbus/gtfsrt_dbus_vehicle_positions.pb",
-    "interval": 20
+    "interval": 20,
+    "gtfs": "https://files.mobilitydatabase.org/mdb-2682/latest.zip"
   },
   {
     "id": "emt-malaga",

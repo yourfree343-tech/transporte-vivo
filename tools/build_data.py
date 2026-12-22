@@ -4,13 +4,15 @@
 Lee feeds.base.json, descubre los feeds del País Vasco (Open Data Euskadi),
 descarga el GTFS estático de cada operador y escribe en <salida>/:
   feeds.json                         lista final que usa la web
-  data/<feed>/meta.json              líneas y paradas
-  data/<feed>/t/<n>.json             viajes de hoy: paradas y horas (por fragmentos)
-  data/<feed>/s/<n>.json             salidas de hoy por parada (por fragmentos)
+  data/<feed>/meta.json              líneas, paradas y días disponibles
+  data/<feed>/<día>/t/<n>.json       viajes de ese día: paradas y horas (por fragmentos)
+  data/<feed>/<día>/s/<n>.json       salidas de ese día por parada (por fragmentos)
+Se generan hoy y mañana: GitHub lanza la tarea nocturna con horas de retraso y así nunca falta el día en curso.
 Uso: python3 tools/build_data.py <carpeta_salida>
 """
-import csv, io, json, os, re, sys, zipfile, zlib, urllib.request
-from datetime import datetime, timedelta
+import collections, csv, hashlib, io, json, os, re, sys, tempfile, zipfile, zlib, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "_site"
@@ -115,9 +117,55 @@ NICE = {"tld-4324": "EMT Palma", "mdb-795": "EMT València", "mdb-2141": "TIB Ma
         "mdb-3645": "iryo", "mdb-3522": "Los Reginas (ferry Santander)", "mdb-3081": "Reus Transport", "mdb-1316": "La Burundesa", "mdb-3508": "ArroyoBus (Valladolid)",
         "mdb-3648": "Laguna de Duero (bus)", "mdb-3640": "Zaratán (bus)", "mdb-3181": "Río Shopping Bus (Valladolid)", "mdb-3455": "RíoBUS"}
 
+# Copias que el catálogo aloja en abierto (sin registro) de datos del Punto de Acceso Nacional y de TMB
+NICE_NAP = {"mdb-2680": "Funicular de Artxanda", "mdb-2712": "Samar (Guadalajara, Teruel y Madrid)", "mdb-2713": "AUCORSA Córdoba", "mdb-2714": "Bus urbano de Cáceres",
+    "mdb-2718": "Autobuses La Unión", "mdb-2719": "Villavesa Pamplona", "mdb-2721": "Consorcios de Transporte de Andalucía", "mdb-2722": "Fred. Olsen (ferry Canarias)",
+    "mdb-2723": "Bus urbano de Toledo", "mdb-2724": "Irunbus", "mdb-2726": "Lurraldebus Tolosaldea", "mdb-2729": "Tranvía de Murcia", "mdb-2730": "AUVASA Valladolid",
+    "mdb-2731": "Lurraldebus Ekialdebus", "mdb-2732": "Lurraldebus Goierrialdea", "mdb-2736": "La Guipuzcoana", "mdb-2748": "Autobuses de Cantabria", "mdb-2749": "Bus de Sitges y Garraf",
+    "mdb-2750": "Pujol (Costa Brava)", "mdb-2751": "Bus urbano de Girona", "mdb-2752": "Autocares Rías Baixas", "mdb-2753": "Autobusos de Lleida", "mdb-2754": "Moventis Casas (Maresme)",
+    "mdb-2755": "Moventis Sarbus (Vallès)", "mdb-2756": "Euskotren bus", "mdb-2757": "Lurraldebus Buruntzaldea", "mdb-2758": "Bus urbano de Tolosa", "mdb-2760": "Bus de Lasarte",
+    "mdb-2761": "Direxis Masats", "mdb-2762": "TUS Santander", "mdb-2763": "TIB Menorca", "mdb-2764": "Moventis Sarfa (Costa Brava)", "mdb-2765": "Bus urbano de Ciudad Real",
+    "mdb-2767": "Bus urbano de A Coruña", "mdb-2768": "Bus urbano de Mataró", "mdb-2770": "TUSSAM Sevilla", "mdb-2771": "Bus urbano de Castelló", "mdb-2772": "Bus urbano de Ávila",
+    "mdb-2773": "Bus urbano de Zaragoza", "mdb-2774": "Autocares Baraza", "mdb-2775": "Direxis TGO", "mdb-2776": "Pesa", "mdb-2777": "EMT Tarragona", "mdb-2778": "Autocares Rodil",
+    "mdb-2779": "Autocorb", "mdb-2780": "Autocares Costa", "mdb-2781": "Metro de Sevilla", "mdb-2782": "EMT Palma (bus)", "mdb-2784": "Metro de Granada", "mdb-2785": "Ouigo",
+    "mdb-2786": "Autocares Viagón", "mdb-2787": "Álvarez Viajeros", "mdb-2795": "Ancebus", "mdb-2797": "Bus de Ibiza", "mdb-2798": "Bus urbano de Fuengirola", "mdb-2801": "Tranvía de Zaragoza",
+    "mdb-2804": "Bus urbano de Ourense", "mdb-2805": "Cots Alsina", "mdb-2806": "Eixbus", "mdb-2808": "La Veloz (Zaragoza-Belchite)", "mdb-2811": "Interbus Madrid-Ciudad Real",
+    "mdb-2814": "Baleària (ferry)", "mdb-2815": "Bus de San Vicente del Raspeig", "mdb-2816": "Bus urbano de Segovia", "mdb-2818": "Bus urbano de Soria", "mdb-2819": "Bus urbano de Huesca",
+    "mdb-2821": "Autobuses de Galicia (Xunta)", "mdb-2822": "Bus urbano de Alicante", "mdb-2823": "Bus urbano de Salamanca", "mdb-2824": "Alavabus", "mdb-2825": "ALSA",
+    "mdb-2827": "Consorcio de Transportes de Asturias", "mdb-2828": "Bus urbano de Murcia"}
+# aviones, o la suma de redes que ya están por separado
+NAP_SKIP = {"mdb-2727", "mdb-2796", "mdb-2826", "mdb-2832", "mdb-2682", "mdb-2766"}
+NAP_LAST = ["mdb-2827", "mdb-2721", "mdb-2821", "mdb-2825"]  # los que abarcan varias redes van al final: solo aportan lo que falte
+item = lambda u: (re.search(r"items/([0-9a-f]{32})", u or "") or [None, re.sub(r"^https?://(www\.)?", "", u or "")])[1]
+
+def discover_nap(rows, rt, urls):
+    out = []
+    es = [r for r in rows if r.get("location.country_code") == "ES" and r.get("data_type") == "gtfs" and r.get("status") in ("active", "inactive")
+          and r.get("urls.authentication_type") in ("1", "2") and r.get("urls.latest") and r["id"] not in NAP_SKIP]
+    es.sort(key=lambda r: NAP_LAST.index(r["id"]) if r["id"] in NAP_LAST else -1)
+    for r in es:
+        nm = NICE_NAP.get(r["id"]) or short_name(r.get("provider"))
+        tmb = r["id"] == "mdb-2359"
+        f = {"id": "mdb-" + slug(nm), "name": nm, "type": "auto", "color": PALETTE[len(out) % len(PALETTE)], "format": "none", "gtfs": r["urls.latest"],
+             "source": r["id"], "lazy": True, "dedupe": True, "via": "TMB" if tmb else "Punto de Acceso Nacional", "version": (r.get("location.bounding_box.extracted_on") or "")[:10]}
+        d = rt.get(r["id"], {})
+        if d.get("vp") and d["vp"] not in urls: f.update(format="pb", url=d["vp"], interval=30)
+        if f.get("url") or not d.get("vp"):
+            if d.get("tu"): f["tripUpdates"] = d["tu"]
+            if d.get("sa"): f["alerts"] = d["sa"]
+        if tmb:
+            out.append(dict(f, id="tmb-metro", name="Metro de Barcelona (TMB)", color="#dc0d0f", routeTypes=["1", "7"], dedupe=False))
+            f.update(id="tmb-bus", name="Autobuses de Barcelona (TMB)", routeTypes=["3"], dedupe=False)
+        out.append(f)
+    return out
+
 def discover_catalog(existing):
     try: rows = list(csv.DictReader(io.StringIO(get(CATALOG, 120).decode("utf-8"))))
     except Exception as e: log("Catálogo:", e); return []
+    # copia de respaldo para cada fuente: si el operador no responde, se usa la última que guardó el catálogo
+    copies = {item(r["urls.direct_download"]): r["urls.latest"] for r in rows if r.get("urls.latest") and r.get("urls.direct_download")}
+    for f in existing:
+        if f.get("gtfs") and copies.get(item(f["gtfs"])): f["mirror"] = copies[item(f["gtfs"])]
     es = [r for r in rows if r.get("location.country_code") == "ES" and r.get("status") == "active" and (r.get("urls.authentication_type") or "0") == "0"]
     rt = {}
     for r in es:
@@ -143,14 +191,17 @@ def discover_catalog(existing):
         muni = r.get("location.municipality") or ""
         nice = NICE.get(r["id"]) or (short_name(prov) + (f" ({muni})" if muni and fold(muni) not in fold(prov) and len(short_name(prov).split()) <= 3 else ""))
         f = {"id": "mdb-" + slug(nice), "name": nice,
-             "type": "auto", "color": PALETTE[len(out) % len(PALETTE)], "format": "pb" if frt.get("vp") else "none", "gtfs": url, "source": r["id"], "lazy": True}
+             "type": "auto", "color": PALETTE[len(out) % len(PALETTE)], "format": "pb" if frt.get("vp") else "none", "gtfs": url, "mirror": r.get("urls.latest") or None, "source": r["id"], "lazy": True}
         if frt.get("vp"): f["url"] = frt["vp"]; f["interval"] = 30
         if frt.get("tu"): f["tripUpdates"] = frt["tu"]
         if frt.get("sa"): f["alerts"] = frt["sa"]
         if any(x["id"] == f["id"] for x in out): f["id"] += "-" + r["id"].split("-")[-1]
         out.append(f); names.append(fold(f["name"]))
+    nap = discover_nap(rows, rt, urls)
+    ids = {f["id"] for f in out} | {f["id"] for f in existing}
+    out += [f if f["id"] not in ids else dict(f, id=f["id"] + "-" + f["source"].split("-")[-1]) for f in nap]
     # posiciones en directo cuyo horario no es abierto (p. ej. AUCORSA Córdoba)
-    statics = {r["id"] for r in es if r.get("data_type") == "gtfs"}
+    statics = {r["id"] for r in es if r.get("data_type") == "gtfs"} | {f["source"] for f in nap}
     for ref, d in rt.items():
         if ref in statics or not d.get("vp") or d["vp"] in urls or not d["vp"].startswith("http") or "#" in d["vp"]: continue
         r = next((x for x in es if x.get("urls.direct_download") == d["vp"]), None)
@@ -203,30 +254,71 @@ def active_services(z, day):
 
 def bucket(key, n): return zlib.crc32(key.encode()) % max(n, 1)
 
-SEARCH = []
+SEARCH = {}
+SEEN = set()     # huella de cada viaje ya publicado, para no repetir el mismo autobús en dos redes
+TMP = tempfile.mkdtemp()
+
+def cached(url): return os.path.join(TMP, hashlib.sha1(url.encode()).hexdigest())
+def fetch_zip(feed):
+    """Descarga el horario; si el operador falla, usa la copia del catálogo abierto."""
+    err = None
+    for k in ("gtfs", "mirror"):
+        u = feed.get(k)
+        if not u: continue
+        p = cached(u)
+        try:
+            if not os.path.exists(p):
+                raw = get(u); zipfile.ZipFile(io.BytesIO(raw)).namelist()
+                with open(p + ".tmp", "wb") as f: f.write(raw)
+                os.replace(p + ".tmp", p)
+            if k == "mirror":
+                log(f"  {feed['id']}: el operador falla ({err}); se usa la copia del catálogo"); feed["fromMirror"] = True
+            return p
+        except Exception as e: err = err or e
+    raise err or ValueError("sin dirección")
+
+def easter(y):
+    a, b, c = y % 19, y // 100, y % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    return date(y, (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1)
+def is_holiday(d):
+    # festivos nacionales y de la Comunidad de Madrid: en horarios de referencia se usa el patrón de domingo
+    return (d.day, d.month) in {(1, 1), (6, 1), (1, 5), (2, 5), (15, 8), (12, 10), (1, 11), (6, 12), (8, 12), (25, 12)} or d in (easter(d.year) - timedelta(days=2), easter(d.year) - timedelta(days=3))
+
+def pattern_services(z, day):
+    names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    wd = names[6 if is_holiday(day) else day.weekday()]
+    act, ends = set(), []
+    for r in read_csv(z, "calendar.txt"):
+        if r.get(wd) == "1": act.add(r["service_id"]); ends.append(r.get("end_date", ""))
+    return act, (max(ends) if ends else "?")
 
 def build_feed(feed, outdir):
-    raw = get(feed["gtfs"])
-    z = zipfile.ZipFile(io.BytesIO(raw))
+    z = zipfile.ZipFile(fetch_zip(feed))
     today = datetime.now(TZ).date()
-    services = active_services(z, today)
-    stale = None
-    if not services and feed.get("allowStale"):
-        wd = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][today.weekday()]
-        ends = []
-        for r in read_csv(z, "calendar.txt"):
-            if r.get(wd) == "1": services.add(r["service_id"]); ends.append(r.get("end_date", ""))
-        stale = max(ends) if ends else "?"
-        log(f"  {feed['id']}: calendario caducado ({stale}); se usa el patrón de los {wd}")
+    days = [today + timedelta(days=i) for i in (-1, 0, 1)]   # ayer solo hace falta por los viajes que acaban de madrugada
+    stale, svc = None, {}
+    for d in days: svc[d] = active_services(z, d)
+    if feed.get("allowStale") and not (svc[days[1]] or svc[days[2]]):
+        for d in days: svc[d], stale = pattern_services(z, d)
+        log(f"  {feed['id']}: calendario caducado ({stale}); se usa el patrón de cada día de la semana")
+    allsvc = set().union(*svc.values())
+    types = feed.get("routeTypes")
     routes = {}
     for r in read_csv(z, "routes.txt"):
+        if types and r.get("route_type") not in types: continue
         col = (r.get("route_color") or "").strip()
         routes[r["route_id"]] = [clean(r.get("route_short_name", "")), clean(r.get("route_long_name", "")),
                                  ("#" + col) if re.fullmatch(r"[0-9A-Fa-f]{6}", col) else None, r.get("route_type", "")]
-    trips = {}
+    trips, trip_svc, shape_id = {}, {}, {}
     for r in read_csv(z, "trips.txt"):
-        if r.get("service_id") in services:
-            trips[r["trip_id"]] = [r.get("route_id"), clean(r.get("trip_headsign", "")), r.get("trip_short_name", "").strip()]
+        if r.get("service_id") in allsvc and r.get("route_id") in routes:
+            tid = r["trip_id"]
+            trips[tid] = [r.get("route_id"), clean(r.get("trip_headsign", "")), (r.get("trip_short_name") or "").strip()]
+            trip_svc[tid] = r["service_id"]
+            if r.get("shape_id"): shape_id[tid] = r["shape_id"]
     stoptimes = {}
     for r in read_csv(z, "stop_times.txt"):
         tid = r.get("trip_id")
@@ -234,6 +326,7 @@ def build_feed(feed, outdir):
         t = secs(r.get("departure_time") or r.get("arrival_time") or "")
         if t is None: continue
         stoptimes.setdefault(tid, []).append((int(r.get("stop_sequence") or 0), r["stop_id"], t))
+    for lst in stoptimes.values(): lst.sort()
     # horarios por frecuencia (metro): "un tren cada X min entre A y B" → un viaje por cada paso
     headway = {}
     freqs = [] if feed.get("stopsOnly") else list(read_csv(z, "frequencies.txt"))
@@ -242,88 +335,103 @@ def build_feed(feed, outdir):
         for r in freqs:
             tid = r.get("trip_id")
             if tid not in stoptimes: continue
-            st0 = sorted(stoptimes[tid]); t0 = st0[0][2]
+            st0 = stoptimes[tid]; t0 = st0[0][2]
             a, b, h = secs(r.get("start_time", "")), secs(r.get("end_time", "")), int(float(r.get("headway_secs") or 0))
             if a is None or b is None or h <= 0: continue
             templates.add(tid)
             for start in range(a, b, h):
                 nid = f"{tid}@{start}"
                 stoptimes[nid] = [(q, sid, t - t0 + start) for q, sid, t in st0]
-                trips[nid] = list(trips[tid]); headway[nid] = h
+                trips[nid] = trips[tid]; headway[nid] = h; trip_svc[nid] = trip_svc[tid]
+                if tid in shape_id: shape_id[nid] = shape_id[tid]
         for tid in templates: stoptimes.pop(tid, None)
         log(f"  {feed['id']}: frecuencias expandidas → {len(headway)} viajes")
-    used = set()
-    for tid, lst in stoptimes.items():
-        lst.sort(); used.update(s for _, s, _ in lst)
-    stops = {}
+    allstops = {}
     for r in read_csv(z, "stops.txt"):
-        if r["stop_id"] in used:
-            try: stops[r["stop_id"]] = [clean(r.get("stop_name", "")), round(float(r["stop_lat"]), 5), round(float(r["stop_lon"]), 5)]
-            except Exception: pass
-    total = sum(len(v) for v in stoptimes.values())
-    n = 0 if feed.get("stopsOnly") else max(1, -(-total // 15000))
-    tsh = [dict() for _ in range(max(n, 1))]; ssh = [dict() for _ in range(max(n, 1))]
-    for tid, lst in ([] if feed.get("stopsOnly") else stoptimes.items()):
-        rid, head, short = trips[tid]
-        if not head and lst: head = stops.get(lst[-1][1], [""])[0]
-        rec = [rid, head, short, [[s, t] for _, s, t in lst]] + ([headway[tid]] if tid in headway else [])
-        tsh[bucket(tid, n)][tid] = rec
-        # alias por número de tren (p. ej. "#23526") para cuando el tiempo real usa otro id de viaje
-        num = short or (re.findall(r"\d{4,6}", tid) or [None])[0]
-        if num: tsh[bucket("#" + num, n)].setdefault("#" + num, tid)
-        for i, (_, s, t) in enumerate(lst):
-            if i == len(lst) - 1: continue  # última parada: no es una salida
-            ssh[bucket(s, n)].setdefault(s, []).append([t, tid, rid, head] + ([headway[tid]] if tid in headway else []))
-    for d in ssh:
-        for v in d.values(): v.sort()
-    base = os.path.join(outdir, "data", feed["id"])
-    os.makedirs(os.path.join(base, "t"), exist_ok=True)
-    os.makedirs(base, exist_ok=True); os.makedirs(os.path.join(base, "s"), exist_ok=True)
-    used_routes = {k: v for k, v in routes.items() if any(t[0] == k for t in trips.values())}
+        try: la, lo = float(r["stop_lat"]), float(r["stop_lon"])
+        except Exception: continue
+        if la and lo: allstops[r["stop_id"]] = [clean(r.get("stop_name", "")), round(la, 5), round(lo, 5)]
+    main_svc = svc[days[1]] | svc[days[2]]
+    current = {tid for tid in stoptimes if trip_svc[tid] in main_svc}
+    # huella: hora y zona (~1 km) de salida y de llegada
+    def sig(tid):
+        lst = stoptimes[tid]; a, b = allstops.get(lst[0][1]), allstops.get(lst[-1][1])
+        return (lst[0][2], lst[-1][2], round(a[1], 2), round(a[2], 2), round(b[1], 2), round(b[2], 2)) if a and b else None
+    sigs = {} if feed.get("stopsOnly") else {tid: sig(tid) for tid in current}
+    if feed.get("dedupe") and sigs:
+        dup = {tid for tid, x in sigs.items() if x in SEEN}
+        if len(dup) > 0.5 * len(sigs): raise ValueError(f"repetido: {len(dup)} de {len(sigs)} viajes ya están en otra red")
+        if dup:
+            log(f"  {feed['id']}: {len(dup)} de {len(sigs)} viajes ya estaban en otra red; se quitan")
+            for tid in dup: stoptimes.pop(tid, None); current.discard(tid)
+    if not current: raise ValueError("sin servicio hoy ni mañana en el horario publicado")
+    SEEN.update(x for tid, x in sigs.items() if tid in current and x)
+    used = {s for tid in stoptimes for _, s, _ in stoptimes[tid]}
+    stops = {k: v for k, v in allstops.items() if k in used}
+    base = os.path.join(outdir, "data", feed["id"]); os.makedirs(base, exist_ok=True)
+    info_days, kb = {}, 0
+    for i in (1, 2):
+        day, prev = days[i], days[i - 1]
+        table = {tid: (tid, stoptimes[tid], 0) for tid in stoptimes if trip_svc[tid] in svc[day]}
+        n_today = len(table)
+        if feed.get("stopsOnly"): info_days[day.isoformat()] = [0, n_today]; continue
+        # viajes de ayer que siguen en marcha pasada la medianoche
+        for tid in stoptimes:
+            if trip_svc[tid] in svc[prev] and stoptimes[tid][-1][2] > 86400:
+                table[tid if tid not in table else tid + "~"] = (tid, stoptimes[tid], 86400)
+        total = sum(len(v[1]) for v in table.values()); n = max(1, -(-total // 15000))
+        tsh = [dict() for _ in range(n)]; ssh = [dict() for _ in range(n)]
+        for key, (tid, lst, off) in table.items():
+            rid, head, short = trips[tid]; hw = [headway[tid]] if tid in headway else []
+            if not head: head = stops.get(lst[-1][1], [""])[0]
+            tsh[bucket(key, n)][key] = [rid, head, short, [[s, t - off] for _, s, t in lst]] + hw
+            # alias por número de tren (p. ej. "#23526") para cuando el tiempo real usa otro id de viaje
+            num = short or (re.findall(r"\d{4,6}", tid) or [None])[0]
+            if num and not off: tsh[bucket("#" + num, n)].setdefault("#" + num, key)
+            for _, s, t in lst[:-1]:  # la última parada no es una salida
+                if t >= off: ssh[bucket(s, n)].setdefault(s, []).append([t - off, key, rid, head] + hw)
+        for d in ssh:
+            for v in d.values(): v.sort(key=lambda x: (x[0], x[1]))
+        dd = os.path.join(base, day.isoformat())
+        for k in "ts": os.makedirs(os.path.join(dd, k), exist_ok=True)
+        size = 0
+        for q in range(n):
+            for k, sh in (("t", tsh), ("s", ssh)):
+                f = os.path.join(dd, k, f"{q}.json"); dump(f, sh[q]); size += os.path.getsize(f)
+        kb = max(kb, round(size / 1024)); info_days[day.isoformat()] = [n, n_today]
+    live = {trips[tid][0] for tid in stoptimes}
+    used_routes = {k: v for k, v in routes.items() if k in live}
     # trazado de cada línea: el viaje con más paradas, con su shape si existe
     best = {}
     for tid, lst in stoptimes.items():
         rid = trips[tid][0]
         if rid not in best or len(lst) > len(stoptimes[best[rid]]): best[rid] = tid
-    shape_of = {}
-    if best:
-        want = set(best.values())
-        for r in read_csv(z, "trips.txt"):
-            if r.get("trip_id") in want and r.get("shape_id"): shape_of[r["trip_id"]] = r["shape_id"]
-    shapes = {}
-    if shape_of:
-        need = set(shape_of.values())
+    shapes, need = {}, {shape_id[t] for t in best.values() if t in shape_id}
+    if need:
         for r in read_csv(z, "shapes.txt"):
-            sid = r.get("shape_id")
-            if sid in need:
-                try: shapes.setdefault(sid, []).append((int(float(r.get("shape_pt_sequence") or 0)), float(r["shape_pt_lat"]), float(r["shape_pt_lon"])))
+            if r.get("shape_id") in need:
+                try: shapes.setdefault(r["shape_id"], []).append((int(float(r.get("shape_pt_sequence") or 0)), float(r["shape_pt_lat"]), float(r["shape_pt_lon"])))
                 except Exception: pass
     lines = {}
     for rid, tid in best.items():
-        pts = None
-        sh = shapes.get(shape_of.get(tid))
+        sh = shapes.get(shape_id.get(tid))
         if sh and len(sh) > 1:
             sh.sort(); step = max(1, len(sh) // 200); pts = [[round(a, 5), round(b, 5)] for _, a, b in sh[::step]] + [[round(sh[-1][1], 5), round(sh[-1][2], 5)]]
-        else:
-            pts = [stops[sid][1:] for _, sid, _ in stoptimes[tid] if sid in stops]
+        else: pts = [stops[sid][1:] for _, sid, _ in stoptimes[tid] if sid in stops]
         if len(pts) > 1: lines[rid] = pts
-    os.makedirs(os.path.join(outdir, "data", feed["id"]), exist_ok=True)
-    dump(os.path.join(outdir, "data", feed["id"], "lines.json"), lines)
-    dump(os.path.join(base, "meta.json"), {"date": today.isoformat(), "buckets": n, "routes": used_routes, "stops": stops})
-    for i in range(n if n else 0):
-        dump(os.path.join(base, "t", f"{i}.json"), tsh[i]); dump(os.path.join(base, "s", f"{i}.json"), ssh[i])
+    dump(os.path.join(base, "lines.json"), lines)
+    dump(os.path.join(base, "meta.json"), {"days": {d: v[0] for d, v in info_days.items()}, "routes": used_routes, "stops": stops})
     if feed.get("type") == "auto":
-        import collections
-        cnt = collections.Counter(str(used_routes[k][3]) for k in used_routes)
-        top = cnt.most_common(1)[0][0] if cnt else "3"
-        feed["type"] = {"0": "tranvia", "1": "metro", "2": "tren", "3": "bus", "4": "ferry", "5": "tranvia", "7": "tren", "11": "bus", "12": "tren"}.get(top) or ("tren" if top.startswith("1") else "bus")
-    lats = [v[1] for v in stops.values()]; lons = [v[2] for v in stops.values()]
-    for sid, v in stops.items(): SEARCH.append([v[0], feed["id"], sid, v[1], v[2]])
-    info = {"date": today.isoformat(), "trips": len(stoptimes), "stops": len(stops), "buckets": n, "lines": len(lines)}
+        top = (collections.Counter(str(v[3]) for v in used_routes.values()).most_common(1) or [("3", 0)])[0][0]
+        kind = {"0": "tranvia", "1": "metro", "2": "tren", "3": "bus", "4": "ferry", "5": "tranvia", "7": "tren", "11": "bus", "12": "tren"}
+        feed["type"] = kind.get(top) or ("alta-velocidad" if top == "101" else "tranvia" if top.startswith("9") else "tren" if top.startswith("1") else "bus")
+    SEARCH[feed["id"]] = [[v[0], sid, v[1], v[2]] for sid, v in stops.items()]
+    lats = sorted(v[1] for v in stops.values()); lons = sorted(v[2] for v in stops.values())
+    info = {"days": info_days, "stops": len(stops), "lines": len(lines), "kb": kb, "bbox": [round(lats[0], 3), round(lons[0], 3), round(lats[-1], 3), round(lons[-1], 3)]}
+    if lons[len(lons) // 2] < -13: info["tz"] = "Atlantic/Canary"
     if feed.get("stopsOnly"): info["stopsOnly"] = True
-    if lats: info["bbox"] = [round(min(lats), 3), round(min(lons), 3), round(max(lats), 3), round(max(lons), 3)]
-    info["kb"] = round(sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(base) for fn in fns) / 1024)
     if stale: info["stale"] = stale
+    if feed.get("via"): info["via"], info["version"] = feed["via"], feed.get("version")
     return info
 
 def dump(path, obj):
@@ -339,11 +447,15 @@ def main():
     feeds += discover_euskadi({f.get("url") for f in feeds}, feeds)
     feeds += discover_catalog(feeds)
     os.makedirs(OUT, exist_ok=True)
+    def pre(f):   # descargas en paralelo; los fallos se cuentan al procesar cada red
+        try: fetch_zip(dict(f))
+        except Exception: pass
+    with ThreadPoolExecutor(6) as ex: list(ex.map(pre, [f for f in feeds if f.get("gtfs") and f.get("id") != "tmb-bus"]))
     for f in feeds:
         if not f.get("gtfs"): continue
         try:
             info = build_feed(f, OUT); f["timetable"] = info
-            log(f"✓ {f['id']}: {info['trips']} viajes hoy, {info['stops']} paradas")
+            log(f"✓ {f['id']}: {' / '.join(str(v[1]) for v in info['days'].values())} viajes hoy/mañana, {info['stops']} paradas, {info['kb']} KB{' [' + f['type'] + ']' if f.get('dedupe') else ''}{' [COPIA]' if f.get('fromMirror') else ''}")
         except Exception as e:
             log(f"✗ {f['id']}: {e}")
     by_id = {f["id"]: f for f in feeds}
@@ -351,7 +463,8 @@ def main():
         src = by_id.get(f.get("shareTimetable") or "")
         if src and src.get("timetable"): f["timetable"] = dict(src["timetable"], source=src["id"])
         f.pop("shareTimetable", None)
-    for f in feeds: f.pop("gtfs", None); f.pop("discover", None)
+    for f in feeds:
+        for k in ("gtfs", "discover", "mirror", "fromMirror", "dedupe", "routeTypes", "via", "version"): f.pop(k, None)
     feeds = [f for f in feeds if f.get("url") or f.get("timetable")]
     for f in feeds:
         if f.get("type") == "auto": f["type"] = "bus"
@@ -359,8 +472,10 @@ def main():
     # índice ligero para buscar paradas de toda España sin cargar cada red
     os.makedirs(os.path.join(OUT, "data"), exist_ok=True)
     dump(os.path.join(OUT, "data", "search.json"), SEARCH)
-    log(f"índice de búsqueda: {len(SEARCH)} paradas, {os.path.getsize(os.path.join(OUT, 'data', 'search.json')) // 1024} KB")
+    log(f"índice de búsqueda: {sum(map(len, SEARCH.values()))} paradas, {os.path.getsize(os.path.join(OUT, 'data', 'search.json')) // 1024} KB")
     log(f"feeds.json con {len(feeds)} operadores")
+    tot = sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(OUT) for fn in fns)
+    log(f"tamaño total de la web: {tot // 1048576} MB")
     try:
         m = json.load(open(os.path.join(OUT, "data", "renfe-cercanias", "meta.json"), encoding="utf-8"))
         log(f"control: Cercanías tiene {len(m['routes'])} líneas en el horario")
