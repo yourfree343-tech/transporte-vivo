@@ -1,5 +1,7 @@
 name: Ensayo (genera y prueba sin publicar)
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push: { branches: [revision] }
 jobs:
   ensayo:
     runs-on: ubuntu-latest
