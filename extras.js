@@ -44,12 +44,16 @@
     if (!lineData.has(fid)) lineData.set(fid, fetch(`data/${src}/lines.json`).then(r => r.ok ? r.json() : null).catch(() => null));
     return lineData.get(fid);
   };
-  const routeColor = (fid, rid) => { const r = TT.route(fid, rid); return (r && r[2]) || feeds.get(fid).color; };
+  const routeColor = (fid, rid) => {
+    const r = TT.route(fid, rid), c = r && r[2], n = c ? parseInt(c.slice(1), 16) : 0;
+    const pale = c && 0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255) > 204; // blanco o casi: no se vería
+    return c && !pale ? c : feeds.get(fid).color;
+  };
   async function drawNetwork() {
     netLayer.clearLayers();
     const drawn = new Set();
     for (const [fid, f] of feeds) {
-      if (!f.on || f.type === 'bus' || !f.timetable) continue;
+      if (!f.on || f.type === 'bus' || f.type === 'ferry' || !f.timetable || fid === 'mdb-iryo' || fid === 'mdb-ouigo') continue;
       const src = f.timetable.source || fid; if (drawn.has(src)) continue; drawn.add(src);
       const lines = await loadLines(fid); if (!lines || !f.on) continue;
       for (const rid in lines) if (!(onlyFav && FAVL.length) || isFavLine(lineKey(fid, rid))) L.polyline(lines[rid], { renderer: lineRenderer, color: routeColor(fid, rid), weight: f.type === 'alta-velocidad' ? 2 : 3, opacity: f.type === 'alta-velocidad' ? 0.35 : 0.55, interactive: false }).addTo(netLayer);
