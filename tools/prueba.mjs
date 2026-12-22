@@ -35,5 +35,5 @@ await pg.evaluate(() => { SHEET.set('full'); $('body').scrollTop = 330; }); awai
 await pg.evaluate(() => { $('theme').click(); SHEET.set('peek'); map.setView([40.42, -3.7], 12, { animate: false }); }); await pg.waitForTimeout(5000); await pg.screenshot({ path: 'c8-noche.jpg', type: 'jpeg', quality: 45, scale: 'css' });
 console.log(bad ? `FALLOS: ${bad}` : 'TODO BIEN'); 
 import { readFileSync, readdirSync } from 'node:fs';
-for (const f of readdirSync('.').filter(x => /^c\d.*jpg$/.test(x))) { const t = readFileSync(f).toString('base64'); for (let i = 0; i < t.length; i += 4000) console.log(`IMG ${f} ${t.slice(i, i + 4000)}`); }
+if (process.env.CAPTURAS) for (const f of readdirSync('.').filter(x => /^c\d.*jpg$/.test(x))) { const t = readFileSync(f).toString('base64'); for (let i = 0; i < t.length; i += 4000) console.log(`IMG ${f} ${t.slice(i, i + 4000)}`); }
 await b.close();

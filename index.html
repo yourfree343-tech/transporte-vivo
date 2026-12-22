@@ -28,7 +28,7 @@
   #map{position:fixed;inset:0;background:var(--bg)}
   .leaflet-container{background:var(--bg);font-family:var(--font)}
   .leaflet-control-attribution{background:rgba(255,255,255,.7)!important;font-size:9px;border-radius:6px 0 0 0}
-  body.dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.88) saturate(.6)}
+  body.dark .leaflet-tile-pane .leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.88) saturate(.6)}
   body.dark .leaflet-control-attribution{background:rgba(0,0,0,.5)!important;color:#aaa}
   .leaflet-control-zoom{border:0!important;box-shadow:var(--shadow)!important;border-radius:14px!important;overflow:hidden}
   .leaflet-control-zoom a{background:var(--card)!important;color:var(--txt)!important;border-color:var(--line)!important;width:40px!important;height:40px!important;line-height:40px!important}
@@ -350,7 +350,7 @@ async function boot() {
       trailUpdate(data); applyFeed(id, data);
       feeds.get(id).status = { ok: true, last: Date.now(), via };
       document.getElementById('nodata').style.display = 'none';
-      setBadge('EN DIRECTO', false); renderFeeds(); renderTotal(); if (selected) renderDetail();
+      setBadge('EN DIRECTO', false); renderFeeds(); renderTotal(); if (selected && (!vehicles.has(selected) || vehicles.get(selected).feed === id)) renderDetail();
     },
     (id, err) => {
       const st = feeds.get(id).status, okAt = st.ok ? st.last : st.okAt; // si lleva 5 min sin datos, sus vehículos ya no están "en directo": se quitan
@@ -594,7 +594,7 @@ const TT = (() => {
       for (const f of list) {
         if (f.timetable && (!f.lazy || favFeeds.has(f.id))) this.ensure(f.id);
         if (f.tripUpdates) {
-          let bad = 0; const tick = () => FeedsClient.tripUpdates(f).then(m => { bad = 0; delays.set(f.id, m); if (selected || selStation) renderDetail(); }).catch(() => { if (++bad > 8) delays.delete(f.id); }).finally(() => setTimeout(tick, Math.min(300, 30 * 2 ** Math.min(4, bad)) * 1000));
+          let bad = 0; const tick = () => FeedsClient.tripUpdates(f).then(m => { bad = 0; delays.set(f.id, m); if (selStation ? selStation.feed === f.id : selected && vehicles.get(selected)?.feed === f.id) renderDetail(); }).catch(() => { if (++bad > 8) delays.delete(f.id); }).finally(() => setTimeout(tick, Math.min(300, 30 * 2 ** Math.min(4, bad)) * 1000));
           setTimeout(tick, 1500);
         }
       }

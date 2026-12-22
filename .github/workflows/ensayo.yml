@@ -15,7 +15,7 @@ jobs:
       - run: |
           mkdir _site && cp -r index.html feeds-client.js extras.js planner.js sw.js manifest.webmanifest icons feeds.base.json vendor .nojekyll _site/
           time python3 tools/build_data.py _site
-      - run: test ! -f tools/prueba.mjs || (npm i playwright@1 >/dev/null && npx playwright install --with-deps webkit >/dev/null 2>&1 && (cd _site && python3 -m http.server 8080 >/dev/null 2>&1 &) && sleep 2 && cp tools/prueba.mjs t.mjs && node t.mjs)
+      - run: test ! -f tools/prueba.mjs || (npm i playwright@1 >/dev/null && npx playwright install --with-deps webkit >/dev/null 2>&1 && (cd _site && python3 -m http.server 8080 >/dev/null 2>&1 &) && sleep 2 && cp tools/prueba.mjs t.mjs && CAPTURAS=1 node t.mjs)
         if: always()
       - uses: actions/upload-artifact@v4
         if: always()

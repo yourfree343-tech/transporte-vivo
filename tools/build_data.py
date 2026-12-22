@@ -10,7 +10,7 @@ descarga el GTFS estático de cada operador y escribe en <salida>/:
 Se generan hoy y mañana: GitHub lanza la tarea nocturna con horas de retraso y así nunca falta el día en curso.
 Uso: python3 tools/build_data.py <carpeta_salida>
 """
-import collections, csv, hashlib, io, json, os, re, sys, tempfile, zipfile, zlib, urllib.request
+import collections, csv, hashlib, io, json, os, re, sys, tempfile, time, zipfile, zlib, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -23,9 +23,15 @@ MAX_ZIP = 300 * 1024 * 1024
 PALETTE = ["#0d9488", "#9333ea", "#c2410c", "#0369a1", "#be123c", "#4d7c0f", "#a16207", "#1d4ed8", "#db2777", "#047857"]
 
 def get(url, timeout=300):
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(MAX_ZIP)
+    # fallos pasajeros (corte de red, 5xx): tres intentos
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r: return r.read(MAX_ZIP)
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or i == 2: raise
+        except Exception as e:
+            if i == 2 or "CERTIFICATE" in str(e): raise
+        time.sleep(4 * (i + 1))
 
 def log(*a): print(*a, flush=True)
 
@@ -487,6 +493,9 @@ def main():
     dump(os.path.join(OUT, "data", "search.json"), SEARCH)
     log(f"índice de búsqueda: {sum(map(len, SEARCH.values()))} paradas, {os.path.getsize(os.path.join(OUT, 'data', 'search.json')) // 1024} KB")
     log(f"feeds.json con {len(feeds)} operadores")
+    ok = {f["id"] for f in feeds if f.get("timetable")}
+    if len(ok) < 80 or not {"renfe-cercanias", "metro-madrid"} <= ok:
+        log(f"Solo hay horarios de {len(ok)} redes: no se publica y sigue la versión anterior, que ya trae el día siguiente"); sys.exit(1)
     tot = sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(OUT) for fn in fns)
     log(f"tamaño total de la web: {tot // 1048576} MB")
     try:

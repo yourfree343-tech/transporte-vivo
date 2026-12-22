@@ -161,7 +161,9 @@
   };
   const titleCase = s => String(s || '').toLowerCase().replace(/(^|[\s\-(\/])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
   const minsTo = t => { const m = Math.round((t - Date.now()) / 60000); return m <= 0 ? '<b class="ontime">Llegando</b>' : `<b>${m} min</b>`; };
-  async function fillLive(el, fid, sid) {
+  const liveHtml = new Map(); // lo último mostrado, para que no parpadee al refrescar
+  async function fillLive(el, fid, sid) { await paintLive(el, fid, sid); if (liveHtml.size > 30) liveHtml.clear(); liveHtml.set(fid + sid, el.innerHTML); }
+  async function paintLive(el, fid, sid) {
     const list = await liveCRTM(fid, sid); if (!el.isConnected) return;
     if (list == null) { el.innerHTML = '<p class="muted">No he podido consultar los próximos trenes en directo ahora mismo.</p>'; return; }
     const bus = (feeds.get(fid) || {}).type === 'bus';
@@ -178,7 +180,7 @@
     clearHi();
     const a = alertsFor(fid, null, sid).slice(0, 3).map(alertHTML).join('');
     const f = feeds.get(fid);
-    const live = f && f.liveArrivals === 'crtm' ? `<div id="liveArr" data-f="${fid}" data-s="${esc(sid)}"><p class="muted">Consultando en directo…</p></div>` : '';
+    const live = f && f.liveArrivals === 'crtm' ? `<div id="liveArr" data-f="${fid}" data-s="${esc(sid)}">${liveHtml.get(fid + sid) || '<p class="muted">Consultando en directo…</p>'}</div>` : '';
     const stale = f && f.timetable && f.timetable.stale ? `<p class="muted" style="font-size:12px">Debajo: horario de referencia del Consorcio (última versión abierta, vigente hasta ${f.timetable.stale.replace(/(\d{4})(\d{2})(\d{2})/, '$3/$2/$1')}).</p>` : '';
     return a + `<div class="row"><button class="btn" id="goFrom">🟢 Salir desde aquí</button><button class="btn" id="goTo">🏁 Ir hasta aquí</button></div>` + live + stale;
   };
