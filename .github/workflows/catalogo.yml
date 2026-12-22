@@ -4,38 +4,5 @@ jobs:
   ver:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          curl -sL -o feeds.csv https://files.mobilitydatabase.org/feeds_v2.csv -w "HTTP %{http_code} %{size_download}B\n"
-          python3 - <<'PY'
-          import csv, collections
-          rows = list(csv.DictReader(open('feeds.csv', encoding='utf-8')))
-          print('columnas:', list(rows[0].keys()))
-          es = [r for r in rows if r.get('location.country_code') == 'ES']
-          print('España total:', len(es))
-          c = collections.Counter((r.get('data_type'), r.get('urls.authentication_type'), r.get('status')) for r in es)
-          for k, v in sorted(c.items(), key=lambda x: -x[1]): print(' ', k, v)
-          ok = [r for r in es if r.get('urls.authentication_type') in ('0', '') and r.get('status') not in ('deprecated', 'inactive')]
-          for t in ('gtfs', 'gtfs_rt'):
-              print(f'\n===== {t} sin registro =====')
-              for r in sorted([r for r in ok if r.get('data_type') == t], key=lambda r: (r.get('location.subdivision_name') or '', r.get('provider') or '')):
-                  print('|'.join([r.get('id',''), r.get('provider','')[:60], (r.get('name') or '')[:40], r.get('location.subdivision_name') or '', r.get('location.municipality') or '', r.get('entity_type') or '', r.get('urls.direct_download') or '', r.get('static_reference') or '', r.get('status') or '']))
-          import re
-          print('\n===== Castilla-La Mancha (todas) =====')
-          K = re.compile(r'mancha|toledo|albacete|ciudad real|guadalajara|cuenca|talavera|puertollano|tomelloso|alc[aá]zar|valdepe[nñ]as|azuqueca|hell[ií]n|villarrobledo', re.I)
-          for r in es:
-              if K.search(' '.join(str(v) for v in r.values())):
-                  print('|'.join([r.get('id',''), r.get('data_type',''), r.get('provider','')[:60], r.get('location.subdivision_name') or '', r.get('location.municipality') or '', 'auth=' + (r.get('urls.authentication_type') or ''), r.get('status') or '', r.get('urls.direct_download') or '']))
-          print('\n===== copias alojadas =====')
-          for r in es:
-              if r.get('data_type') == 'gtfs' and re.search(r'metro|crtm|regional de transportes de madrid|titsa|reus|tmb|sevilla|tussam|zaragoza', ' '.join([r.get('provider') or '', r.get('name') or '']), re.I):
-                  print('COPIA|' + '|'.join([r['id'], (r.get('provider') or '')[:60], r.get('name') or '', r.get('status') or '', 'auth=' + (r.get('urls.authentication_type') or ''), r.get('urls.direct_download') or '', r.get('urls.latest') or '', r.get('location.bounding_box.extracted_on') or '']))
-          import urllib.request
-          for r in es:
-              if r.get('data_type') == 'gtfs' and re.search(r'regional de transportes de madrid|titsa|metro de madrid', ' '.join([r.get('provider') or '', r.get('name') or '']), re.I) and r.get('urls.latest'):
-                  try:
-                      b = urllib.request.urlopen(r['urls.latest'], timeout=120).read()
-                      import zipfile, io
-                      z = zipfile.ZipFile(io.BytesIO(b)); cal = z.read('calendar.txt').decode('utf-8-sig')[:400] if 'calendar.txt' in z.namelist() else 'sin calendar'
-                      print('BAJA|', r['id'], len(b), z.namelist(), cal.splitlines()[:3])
-                  except Exception as e: print('BAJA|', r['id'], 'ERROR', e)
-          PY
+      - uses: actions/checkout@v4
+      - run: python3 tools/revisar_copias.py
