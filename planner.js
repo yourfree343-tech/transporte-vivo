@@ -1,11 +1,6 @@
 // Transporte Vivo — planificador de trayectos con transbordos (horarios oficiales del día + retrasos en directo).
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const fold = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  // forma "de búsqueda": Pl./Plaça/Plaza = pl, Av./Avinguda/Avenida = av, C/Carrer/Calle = c, sin "de", "d'", "del"…
-  const ABBR = { plaza: 'pl', placa: 'pl', pza: 'pl', pl: 'pl', plz: 'pl', avenida: 'av', avinguda: 'av', avda: 'av', av: 'av', calle: 'c', carrer: 'c', c: 'c', cl: 'c', estacion: 'est', estacio: 'est', est: 'est', san: 'sant', sant: 'sant', santa: 'sta', sta: 'sta' };
-  const STOP = new Set(['de', 'del', 'd', 'la', 'el', 'l', 'les', 'los', 'las', 'els', 'i', 'y']);
-  const keyWords = x => fold(x).replace(/[.'’\/,()\-]/g, ' ').split(/\s+/).filter(w => w && !STOP.has(w)).map(w => ABBR[w] || w);
   const R = 6371000, rad = Math.PI / 180;
   const dist = (a, b) => { const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad; const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
   const WALK = 1.1;           // m/s, paso tranquilo
@@ -59,8 +54,7 @@
   function places(q, near) {
     const words = keyWords(q); if (!words.length) return [];
     const idx = SEARCHIDX.get();
-    const src = idx ? idx.map(([name, fid, sid, la, lo]) => ({ fid, sid, name, ll: [la, lo], type: (feeds.get(fid) || {}).type })).filter(s => feeds.has(s.fid)) : allStops();
-    const hits = src.filter(s => { const n = keyWords(s.name); return words.every(w => n.some(x => x.startsWith(w) || (w.length > 3 && x.includes(w)))); });
+    const hits = (idx || allStops()).filter(s => keyMatch(words, s.k || keyWords(s.name)));
     const groups = [];
     for (const s of hits) {
       const g = groups.find(g => fold(g.name) === fold(s.name) && dist(g.ll, s.ll) < 800);
@@ -68,7 +62,7 @@
       groups.push({ name: s.name, ll: s.ll, refs: [s] });
     }
     const w0 = words[0];
-    const rank = g => g.refs.some(r => r.type !== 'bus') ? 0 : 1; // primero estaciones de tren/metro, luego paradas de bus
+    const rank = g => g.refs.some(r => feeds.get(r.fid).type !== 'bus') ? 0 : 1; // primero estaciones de tren/metro, luego paradas de bus
     if (near) for (const g of groups) g.km = dist(near, g.ll) / 1000;
     const far = g => !near ? 0 : g.km <= 15 ? 0 : g.km <= 60 ? 1 : 2; // lo cercano primero: "Plaça d'Espanya" de Barcelona antes que la de un pueblo de Lleida
     const pos = g => Math.max(0, keyWords(g.name).findIndex(x => x.startsWith(w0)));
@@ -82,8 +76,9 @@
   function loadTrips(fid) {
     const f = feeds.get(fid), md = TT.stopsOf(fid); if (!f || !md) return Promise.resolve(null);
     const src = md.src || fid;
+    const day = TT.day(fid);
     if (!tripCache.has(src)) tripCache.set(src, (async () => {
-      const parts = await Promise.all(Array.from({ length: md.buckets }, (_, i) => fetch(`data/${src}/t/${i}.json`).then(r => r.ok ? r.json() : {}).catch(() => ({}))));
+      const parts = await Promise.all(Array.from({ length: md.days[day] || 0 }, (_, i) => fetch(`data/${src}/${day}/t/${i}.json`).then(r => r.ok ? r.json() : {}).catch(() => ({}))));
       const trips = [], dep = new Map();
       for (const p of parts) for (const tid in p) {
         const rec = p[tid]; if (!Array.isArray(rec)) continue; // alias "#1234"
@@ -187,7 +182,7 @@
     return { legs, dep: rides[0].dep - (legs[0].type === 'walk' ? legs[0].secs : 0), arr: endT, rides: rides.length };
   }
   async function alternatives(from, to) {
-    const out = []; let t = window.__plT0 ?? nowSec(); // __plT0 solo lo usan las pruebas automáticas
+    const out = []; let t = window.__plT0 ?? clock(tzAt(from.ll[1])).sec; // __plT0 solo lo usan las pruebas automáticas
     for (let i = 0; i < 6; i++) {
       const it = await route(from, to, t); if (!it) break;
       const sig = it.legs.filter(l => l.type === 'ride').map(l => l.tid).join('>');
@@ -279,7 +274,7 @@
     const saved = SAVED.some(s => s.key === tripKey(from, to));
     d.innerHTML = head + `<div class="sub">Salidas desde ahora · horarios oficiales de hoy con retrasos en directo</div>
       <div class="row"><button class="btn ${saved ? 'on' : ''}" id="plSave">${saved ? '⭐ Trayecto guardado' : '☆ Guardar este trayecto'}</button></div>` +
-      (its.length ? its.map((it, i) => itCard(it, i)).join('') : `<p class="muted" style="margin-top:12px">No encuentro una forma razonable de llegar hoy con los horarios abiertos (como mucho con 2 transbordos). Puede que falte alguna red que no publica sus datos en abierto (por ejemplo, el Metro de Barcelona o el de Valencia). Prueba con otra estación cercana.</p>`);
+      (its.length ? its.map((it, i) => itCard(it, i)).join('') : `<p class="muted" style="margin-top:12px">No encuentro una forma razonable de llegar hoy con los horarios abiertos (como mucho con 2 transbordos). Puede que falte alguna red que no publica sus datos en abierto . Prueba con otra estación cercana.</p>`);
     $('closeBtn').onclick = () => select(null);
     $('plSave').onclick = () => {
       const k = tripKey(from, to);
@@ -294,13 +289,13 @@
   const durTxt = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
   function chipOf(l) { const r = TT.route(l.fid, l.rid); return chip(l.fid, l.rid, (r && (r[0] || r[1])) || '·'); }
   function itCard(it, i) {
-    const now = window.__plT0 ?? nowSec(), leave = Math.round((it.dep - now) / 60);
+    const now = window.__plT0 ?? clock(tzAt(P.from ? P.from.ll[1] : 0)).sec, leave = Math.round((it.dep - now) / 60);
     const legs = it.legs.map(l => l.type === 'walk' ? `🚶 ${mins(l.secs)}'` : `${ICON[feeds.get(l.fid).type] || ''}${chipOf(l)}`).join(' <span>›</span> ');
     const late = it.legs.filter(l => l.type === 'ride' && l.delay > 60);
     const ref = it.legs.some(l => l.type === 'ride' && feeds.get(l.fid).timetable && feeds.get(l.fid).timetable.stale);
     return `<div class="it" data-i="${i}"><div class="top"><b>${fmtT(it.dep)} → ${fmtT(it.arr)}</b><span class="du">${durTxt(it.arr - it.dep)}</span></div>
       <div class="legs">${legs}</div>
-      <div class="meta">${leave <= 0 ? 'Sal ya' : `Sal en ${leave} min`} · ${it.rides - 1 ? (it.rides - 1) + ' transbordo' + (it.rides > 2 ? 's' : '') : 'directo'}${late.length ? ' · ' + late.map(l => delayTxt(l.delay)).join(' ') : ''}${ref ? ' · ≈ Metro según horario de referencia' : ''}</div></div>`;
+      <div class="meta">${leave <= 0 ? 'Sal ya' : `Sal en ${leave} min`} · ${it.rides - 1 ? (it.rides - 1) + ' transbordo' + (it.rides > 2 ? 's' : '') : 'directo'}${late.length ? ' · ' + late.map(l => delayTxt(l.delay)).join(' ') : ''}${ref ? ' · ≈ horario de referencia' : ''}</div></div>`;
   }
   function showIt(it, from, to) {
     SHEET.set('half'); setTimeout(() => drawIt(it), 350);

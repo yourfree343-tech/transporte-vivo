@@ -161,10 +161,11 @@
       <div class="sect">Mostrar en el mapa</div>
       <div id="types"></div>
       <div id="nodata">No llegan datos ahora mismo. Puede que algún operador esté caído o bloquee el acceso. Se reintenta solo cada pocos segundos.</div>
-      <div class="sect">Operadores <button id="allBtn">Todos</button></div>
+      <div class="sect"><span id="opTitle">Operadores</span> <button id="allBtn">Todos</button></div>
       <div id="feeds"></div>
-      <div id="foot">Toca un vehículo o una estación para ver horarios y retrasos. Datos abiertos de Renfe, Open Data Euskadi, CTB y cada operador. Mapa © OpenStreetMap. <a href="https://github.com/yourfree343-tech/transporte-vivo">Código</a>
-        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 3.3 · publicada __BUILD__<span id="verData"></span></div></div>
+      <button class="btn" id="opMore" style="width:100%;margin-top:8px"></button>
+      <div id="foot">Toca un vehículo o una estación para ver horarios y retrasos. Datos abiertos de Renfe, Open Data Euskadi, CTB, CRTM, TMB y cada operador; horarios del Punto de Acceso Nacional, <a href="https://nap.transportes.gob.es">Powered by MITRAMS</a>, obtenidos de <a href="https://mobilitydatabase.org">Mobility Database</a> y adaptados. Mapa © OpenStreetMap. <a href="https://github.com/yourfree343-tech/transporte-vivo">Código</a>
+        <div id="ver" style="margin-top:8px;font:600 12px var(--mono)">Versión 4.0 · publicada __BUILD__<span id="verData"></span></div></div>
     </div>
     <div id="detail"></div>
   </div>
@@ -343,7 +344,7 @@ async function boot() {
   list.forEach(f => feeds.set(f.id, { ...f, on: !saved[f.id], status: { ok: null } }));
   renderFeeds();
   TT.init(list);
-  { const d = list.map(f => f.timetable && f.timetable.date).filter(Boolean).sort().pop(); if (d) document.getElementById('verData').textContent = ' · horarios del ' + d.split('-').reverse().join('/'); }
+  { const t = clock('Europe/Madrid').day, ds = [...new Set(list.flatMap(f => f.timetable ? Object.keys(f.timetable.days) : []))].sort(), d = ds.includes(t) ? t : ds[ds.length - 1]; if (d) document.getElementById('verData').textContent = ' · horarios del ' + d.split('-').reverse().join('/'); }
   FeedsClient.start(list,
     (id, data, via) => {
       trailUpdate(data); applyFeed(id, data);
@@ -351,7 +352,12 @@ async function boot() {
       document.getElementById('nodata').style.display = 'none';
       setBadge('EN DIRECTO', false); renderFeeds(); renderTotal(); if (selected) renderDetail();
     },
-    (id, err) => { feeds.get(id).status = { ok: false, error: err, last: Date.now() }; renderFeeds(); });
+    (id, err) => {
+      const st = feeds.get(id).status, okAt = st.ok ? st.last : st.okAt; // si lleva 5 min sin datos, sus vehículos ya no están "en directo": se quitan
+      feeds.get(id).status = { ok: false, error: err, last: Date.now(), okAt };
+      if (!okAt || Date.now() - okAt > 5 * 60e3 || /parados/.test(err)) { applyFeed(id, []); renderTotal(); }
+      renderFeeds();
+    });
   // si en 25 s no llega nada de ningún operador, ofrecer la demo
   setTimeout(() => { if (!vehicles.size) document.getElementById('nodata').style.display = 'block'; }, 25000);
 }
@@ -406,7 +412,7 @@ function flyVisible(latlng, zoom, dur = 1.2) {
   map.flyTo(c, z, { duration: dur });
 }
 
-let feedsKey = '';
+let feedsKey = '', opAll = false;
 function renderFeeds() {
   // chips por tipo
   const byType = {};
@@ -425,13 +431,19 @@ function renderFeeds() {
       <span class="ic" style="background:${f.color}22">${ICON[f.type] || '•'}</span>
       <div class="nm">${f.name}<em></em></div><span class="ct"></span><span class="sw"></span></div>`).join('');
   }
+  // con más de cien redes, la lista enseña las de la zona del mapa; el resto, con un botón
+  const bb = map.getBounds(), inView = f => { const b = f.timetable && f.timetable.bbox; return b ? !(b[2] < bb.getSouth() || b[0] > bb.getNorth() || b[3] < bb.getWest() || b[1] > bb.getEast()) : countFor(f.id) > 0; };
+  let shown = 0;
   for (const row of $('feeds').children) {
+    const vis = opAll || (inView(feeds.get(row.dataset.id)) && shown < 12); row.style.display = vis ? '' : 'none'; if (vis) shown++; else continue;
     const f = feeds.get(row.dataset.id), st = f.status || {}, em = row.querySelector('em');
     row.classList.toggle('on', f.on);
     row.querySelector('.ct').textContent = countFor(f.id) || '';
     em.className = st.ok === false ? 'err' : '';
-    em.textContent = !f.url ? 'solo horarios (toca una estación)' : st.ok === false ? st.error : st.last ? `actualizado ${ago(st.last)}` : f.on ? 'conectando…' : 'oculto';
+    em.textContent = !f.url ? (f.liveArrivals ? 'llegadas en directo al tocar una parada' : 'solo horarios (toca una parada)') : st.ok === false ? st.error : st.last ? `actualizado ${ago(st.last)}` : f.on ? 'conectando…' : 'oculto';
   }
+  $('opTitle').textContent = opAll ? `Todos los operadores (${feeds.size})` : 'Operadores en esta zona';
+  $('opMore').textContent = opAll ? 'Ver solo los de esta zona' : `Ver los ${feeds.size} operadores de España`;
 }
 $('feeds').addEventListener('click', e => {
   const el = e.target.closest('.feed'); if (!el) return;
@@ -443,6 +455,7 @@ $('types').addEventListener('click', e => {
   list.forEach(f => f.on = on); saveOff(); renderFeeds(); renderTotal();
 });
 $('allBtn').onclick = () => { const on = ![...feeds.values()].every(f => f.on); feeds.forEach(f => f.on = on); saveOff(); renderFeeds(); renderTotal(); };
+$('opMore').onclick = () => { opAll = !opAll; renderFeeds(); };
 function renderTotal() {
   let n = 0; for (const v of vehicles.values()) if (feeds.get(v.feed)?.on) n++;
   $('total').firstChild.textContent = n.toLocaleString('es-ES');
@@ -464,7 +477,17 @@ function select(id) {
 }
 const esc0 = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function fmtT(sec) { sec = ((sec % 86400) + 86400) % 86400; return String(Math.floor(sec / 3600)).padStart(2, '0') + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0'); }
-function nowSec() { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Madrid' })); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); }
+// hora oficial de cada red: la peninsular o la canaria
+const tzOf = fid => { const f = feeds.get(fid); return (f && f.timetable && f.timetable.tz) || 'Europe/Madrid'; };
+const tzAt = lon => lon < -13 ? 'Atlantic/Canary' : 'Europe/Madrid';
+const CLOCK = {}; // el formateador es caro de crear: se guarda uno por zona
+function clock(tz) {
+  const f = CLOCK[tz] || (CLOCK[tz] = new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  const o = {}; for (const p of f.formatToParts(new Date())) o[p.type] = p.value;
+  return { day: `${o.year}-${o.month}-${o.day}`, sec: o.hour * 3600 + o.minute * 60 + +o.second };
+}
+function nowSec(fid) { return clock(tzOf(fid)).sec; }
+const nextDay = d => new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
 function delayTxt(d) { if (d == null) return ''; const m = Math.round(d / 60); return m > 0 ? `<span class="late">+${m} min</span>` : `<span class="ontime">Puntual</span>`; }
 function chip(feedId, rid, fallback) {
   const r = TT.route(feedId, rid), f = feeds.get(feedId);
@@ -497,7 +520,7 @@ async function renderDetail() {
     </div>
     <div class="row"><button class="btn ${follow ? 'on' : ''}" id="followBtn">${follow ? '● Siguiendo' : '◎ Seguir en el mapa'}</button></div>`;
   if (trip) {
-    const st = trip.rec[3], now = nowSec(), dl = (tu && tu.delay) || 0;
+    const st = trip.rec[3], now = nowSec(v.feed), dl = (tu && tu.delay) || 0;
     let nextIdx = st.findIndex(([, t]) => t + dl >= now); if (nextIdx < 0) nextIdx = st.length;
     html += `<div class="sect">Paradas</div><ul class="tl">` + st.map(([sid, t], i) => {
       const sd = tu && tu.stops[sid] != null ? tu.stops[sid] : dl;
@@ -520,8 +543,9 @@ async function renderStation(token) {
   if (!d.dataset.st || d.dataset.st !== fid + sid) { d.innerHTML = head + `<p class="muted">Cargando horarios…</p>`; d.dataset.st = fid + sid; $('closeBtn').onclick = () => select(null); hook('afterRender', d); }
   const deps = await TT.departures(fid, sid);
   if (token !== detailToken) return;
-  const now = nowSec();
-  const live = new Map(); for (const v of vehicles.values()) if (v.feed === fid && v.trip) live.set(v.trip, v.id);
+  const now = nowSec(fid);
+  const live = new Map(); for (const v of vehicles.values()) if (v.feed === fid && v.trip) { live.set(v.trip, v.id); if (now < 5 * 3600) live.set(v.trip + '~', v.id); }
+  const tom = (deps || []).filter(x => x[0] >= now).length < 6 ? await TT.tomorrow(fid, sid) : null; if (token !== detailToken) return;
   const list = (deps || []).map(([t, tid, rid, hd, hw]) => { const tu = TT.delay(fid, tid, tid); return { t, tid, rid, hd, hw, d: tu ? tu.delay : null }; })
     .filter(x => x.t + (x.d || 0) >= now - 60).slice(0, 20);
   const body = $('body'), keep = body.scrollTop;
@@ -529,6 +553,10 @@ async function renderStation(token) {
   d.innerHTML = head + `<div class="sect">${f.timetable && f.timetable.stale ? 'Horario de referencia' : 'Próximas salidas'}</div>` +
     (list.length ? list.map(x => `<div class="dep" data-trip="${x.tid}"><span class="tm">${x.hw ? '≈' : ''}${fmtT(x.t)}</span>${chip(fid, x.rid)}<span class="hd">${x.hd || ''}</span>${x.d != null ? delayTxt(x.d) : ''}${x.hw ? `<span class="muted" style="white-space:nowrap">cada ${Math.round(x.hw / 60)} min</span>` : ''}${live.has(x.tid) ? '<span class="live-dot" title="Está en el mapa"></span>' : ''}</div>`).join('')
       : `<p class="muted">${f.timetable ? 'No quedan salidas hoy.' : 'Este operador no publica horarios.'}</p>`) +
+    (tom && tom.length ? `<div class="sect">Mañana, primeras salidas</div>` + tom.slice(0, 8).map(([t, , rid, hd, hw]) => `<div class="dep"><span class="tm">${hw ? '≈' : ''}${fmtT(t)}</span>${chip(fid, rid)}<span class="hd">${hd || ''}</span></div>`).join('') : '') +
+    (TT.outdated(fid) ? `<p class="muted" style="margin-top:8px">⚠️ El horario de hoy aún no se ha publicado: ves el del ${TT.outdated(fid).split('-').reverse().join('/')}.</p>` : '') +
+    (f.timetable && f.timetable.interp ? `<p class="muted" style="font-size:12px;margin-top:8px">El operador solo publica la hora exacta en algunas paradas; en las demás es aproximada.</p>` : '') +
+    (f.timetable && f.timetable.via ? `<p class="muted" style="font-size:12px;margin-top:8px">Horario oficial de ${esc0(f.timetable.via)}${f.timetable.version ? ', versión del ' + f.timetable.version.split('-').reverse().join('/') : ''}. No incluye retrasos si no se indican.</p>` : '') +
     (list.some(x => x.hw) ? `<p class="muted" style="margin-top:8px">≈ Horario oficial por frecuencia: ${esc0(f.name)} publica cada cuánto pasa el tren, no la hora exacta ni su posición en directo.</p>` : '') +
     (list.some(x => live.has(x.tid)) ? `<p class="muted" style="margin-top:10px"><span class="live-dot" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>Toca una salida con punto verde para ver el tren en el mapa.</p>` : '');
   body.scrollTop = keep; hook('afterRender', d);
@@ -547,9 +575,15 @@ function selectStation(fid, sid, fly) {
 const TT = (() => {
   const meta = new Map(), shards = new Map(), delays = new Map(), loading = new Map();
   async function json(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
-  async function shard(fid, kind, key) {
-    const m = meta.get(fid); if (!m || !m.buckets) return null;
-    const k = `${m.src || fid}/${kind}/${crc32(key) % m.buckets}`;
+  // día de servicio: hoy si está publicado; si no, el último que haya (y se avisa en la ficha)
+  function dayOf(fid) {
+    const m = meta.get(fid), t = clock(tzOf(fid)).day; if (!m) return t;
+    if (t in m.days) return t; const ds = Object.keys(m.days).sort(); return t < ds[0] ? ds[0] : ds[ds.length - 1];
+  }
+  async function shard(fid, kind, key, d) {
+    const m = meta.get(fid); if (!m) return null;
+    const day = d || dayOf(fid), n = m.days[day]; if (!n) return null;
+    const k = `${m.src || fid}/${day}/${kind}/${crc32(key) % n}`;
     if (!shards.has(k)) shards.set(k, json(`data/${k}.json`).catch(() => ({})));
     return shards.get(k);
   }
@@ -560,7 +594,7 @@ const TT = (() => {
       for (const f of list) {
         if (f.timetable && (!f.lazy || favFeeds.has(f.id))) this.ensure(f.id);
         if (f.tripUpdates) {
-          const tick = () => FeedsClient.tripUpdates(f).then(m => { delays.set(f.id, m); if (selected || selStation) renderDetail(); }).catch(() => {}).finally(() => setTimeout(tick, 30000));
+          let bad = 0; const tick = () => FeedsClient.tripUpdates(f).then(m => { bad = 0; delays.set(f.id, m); if (selected || selStation) renderDetail(); }).catch(() => { if (++bad > 8) delays.delete(f.id); }).finally(() => setTimeout(tick, Math.min(300, 30 * 2 ** Math.min(4, bad)) * 1000));
           setTimeout(tick, 1500);
         }
       }
@@ -579,6 +613,8 @@ const TT = (() => {
     feedsIn(bb) { return [...feeds.values()].filter(f => { const b = f.timetable && f.timetable.bbox; return b && !(b[2] < bb[0] || b[0] > bb[2] || b[3] < bb[1] || b[1] > bb[3]); }).map(f => f.id); },
     async trip(fid, tid, label) {
       if (!meta.has(fid)) return null;
+      // de madrugada, el viaje que está en marcha puede ser el que empezó ayer
+      if (tid && nowSec(fid) < 5 * 3600) { const s = await shard(fid, 't', tid + '~'); if (s && s[tid + '~']) return { id: tid + '~', rec: s[tid + '~'] }; }
       if (tid) { const s = await shard(fid, 't', tid); if (s && Array.isArray(s[tid])) return { id: tid, rec: s[tid] }; }
       const nums = [...String(label || '').matchAll(/\d{4,6}/g), ...String(tid || '').matchAll(/\d{4,6}/g)].map(m => m[0]);
       for (const n of nums) {
@@ -587,8 +623,12 @@ const TT = (() => {
       }
       return null;
     },
+    day: dayOf,
+    outdated: fid => { const m = meta.get(fid), t = clock(tzOf(fid)).day; return m && !(t in m.days) ? dayOf(fid) : null; },
     async departures(fid, sid) { const s = await shard(fid, 's', sid); return s ? s[sid] : null; },
-    delay(fid, ...ids) { const m = delays.get(fid); if (!m) return null; for (const i of ids) if (i && m.has(i)) return m.get(i); return null; },
+    // primeras salidas de mañana (null si ese día no está publicado)
+    async tomorrow(fid, sid) { const m = meta.get(fid), d = nextDay(clock(tzOf(fid)).day); if (!m || !m.days[d]) return null; const s = await shard(fid, 's', sid, d); return (s && s[sid]) || []; },
+    delay(fid, ...ids) { const m = delays.get(fid); if (!m) return null; for (const x of ids) { const i = x && x.replace(/~$/, ''); if (i && m.has(i)) return m.get(i); } return null; },
   };
 })();
 const CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -597,8 +637,16 @@ function crc32(str) { const b = new TextEncoder().encode(str); let c = 0xFFFFFFF
 // búsqueda
 const q = $('q'), results = $('results'); let hits = [], hi = 0;
 const fold = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+// forma "de búsqueda": Pl./Plaça/Plaza = pl, Av./Avinguda/Avenida = av, C/Carrer/Calle = c, sin "de", "d'", "del"…
+const ABBR = { plaza: 'pl', placa: 'pl', praza: 'pl', pza: 'pl', plz: 'pl', avenida: 'av', avinguda: 'av', avda: 'av', calle: 'c', carrer: 'c', rua: 'c', cl: 'c', estacion: 'est', estacio: 'est', san: 'sant', santa: 'sta' };
+const STOPW = new Set(['de', 'del', 'd', 'la', 'el', 'l', 'les', 'los', 'las', 'els', 'i', 'y', 'da', 'do']);
+const keyWords = x => fold(x).replace(/[.'’\/,()\-]/g, ' ').split(/\s+/).filter(w => w && !STOPW.has(w)).map(w => ABBR[w] || w);
+const keyMatch = (words, k) => words.every(w => k.some(x => x.startsWith(w) || (w.length > 3 && x.includes(w))));
 const SEARCHIDX = (() => { let data = null, p = null; return {
-  get() { if (!p) p = fetch('data/search.json').then(r => r.ok ? r.json() : []).then(d => { data = d; dispatchEvent(new Event('tt-meta')); return d; }).catch(() => { p = null; return []; }); return data; },
+  get() { if (!p) p = fetch('data/search.json').then(r => r.ok ? r.json() : []).then(d => {
+    // se prepara una sola vez: buscar entre 90.000 paradas en cada tecla sería lento
+    data = []; for (const fid in d) if (feeds.has(fid)) for (const [name, sid, la, lo] of d[fid]) data.push({ name, fid, sid, ll: [la, lo], f: fold(name), k: keyWords(name) });
+    dispatchEvent(new Event('tt-meta')); return data; }).catch(() => { p = null; return []; }); return data; },
   load() { this.get(); return p; },
 }; })();
 function doSearch() {
@@ -610,12 +658,15 @@ function doSearch() {
   const seenName = new Set(), st = [];
   const idx = SEARCHIDX.get();
   if (idx) {
-    for (const [nm, fid, sid, la, lo] of idx) {
-      const f = feeds.get(fid); if (!f) continue;
-      const k = fid + nm + Math.round(la * 50) + Math.round(lo * 50);
-      if (seenName.has(k) || !match(nm)) continue; seenName.add(k);
-      st.push({ station: true, feed: fid, sid, name: nm, score: fold(nm).indexOf(words[0]) + (f.type === 'bus' ? 2 : 0) });
-      if (st.length > 400) break;
+    const kw = keyWords(raw), c = map.getCenter(), near = map.getZoom() >= 9;
+    for (const s of idx) {
+      if (!(kw.length && keyMatch(kw, s.k)) && !words.every(w => s.f.includes(w))) continue;
+      const k = s.fid + s.name + Math.round(s.ll[0] * 50) + Math.round(s.ll[1] * 50);
+      if (seenName.has(k)) continue; seenName.add(k);
+      // primero las que empiezan por lo escrito, luego tren y metro, y lo cercano a lo que se ve en el mapa
+      const far = near && Math.abs(s.ll[0] - c.lat) + Math.abs(s.ll[1] - c.lng) > 0.6 ? 6 : 0;
+      const pos = s.f.startsWith(words[0]) ? 0 : 3;
+      st.push({ station: true, feed: s.fid, sid: s.sid, name: s.name, score: pos + far + (feeds.get(s.fid).type === 'bus' ? 2 : 0) });
     }
   }
   const seenMd = new Set();
@@ -674,11 +725,16 @@ $('locate').onclick = () => {
 };
 if (innerWidth < 600) map.setView([40.0, -3.7], 5);
 setInterval(renderFeeds, 5000);
+let opT = null; map.on('moveend', () => { clearTimeout(opT); opT = setTimeout(renderFeeds, 300); });
 map.on('moveend', () => {
   if (map.getZoom() < 11) return;
   const b = map.getBounds();
   TT.feedsIn([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]).filter(id => feeds.get(id).on).slice(0, 12).forEach(id => TT.ensure(id));
 });
+// al cambiar de día (o al volver a la app al día siguiente) se recarga para coger los horarios nuevos
+const DAY0 = clock('Europe/Madrid').day;
+const dayCheck = () => { if (clock('Europe/Madrid').day !== DAY0 && navigator.onLine && !document.hidden && !/INPUT/.test(document.activeElement?.tagName || '')) location.reload(); };
+setInterval(dayCheck, 60000); document.addEventListener('visibilitychange', dayCheck);
 setInterval(() => { if (selStation && feeds.get(selStation.feed)?.liveArrivals) renderDetail(); }, 30000);
 </script>
 <script src="extras.js"></script>

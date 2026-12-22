@@ -135,7 +135,7 @@ NICE_NAP = {"mdb-2680": "Funicular de Artxanda", "mdb-2712": "Samar (Guadalajara
     "mdb-2827": "Consorcio de Transportes de Asturias", "mdb-2828": "Bus urbano de Murcia"}
 # aviones, o la suma de redes que ya están por separado
 NAP_SKIP = {"mdb-2727", "mdb-2796", "mdb-2826", "mdb-2832", "mdb-2682", "mdb-2766"}
-NAP_LAST = ["mdb-2827", "mdb-2721", "mdb-2821", "mdb-2825"]  # los que abarcan varias redes van al final: solo aportan lo que falte
+NAP_LAST = ["mdb-2773", "mdb-2827", "mdb-2721", "mdb-2821", "mdb-2825"]  # los que abarcan varias redes van al final: solo aportan lo que falte
 item = lambda u: (re.search(r"items/([0-9a-f]{32})", u or "") or [None, re.sub(r"^https?://(www\.)?", "", u or "")])[1]
 
 def discover_nap(rows, rt, urls):
@@ -324,9 +324,18 @@ def build_feed(feed, outdir):
         tid = r.get("trip_id")
         if tid not in trips: continue
         t = secs(r.get("departure_time") or r.get("arrival_time") or "")
-        if t is None: continue
         stoptimes.setdefault(tid, []).append((int(r.get("stop_sequence") or 0), r["stop_id"], t))
-    for lst in stoptimes.values(): lst.sort()
+    # muchos operadores solo dan hora en algunas paradas: las intermedias se reparten entre las dos horas oficiales (así lo indica el estándar GTFS)
+    interp = 0
+    for tid, lst in stoptimes.items():
+        lst.sort(key=lambda x: x[0])
+        known = [i for i, x in enumerate(lst) if x[2] is not None]
+        if len(known) == len(lst): continue
+        interp += 1; out = []
+        for a, b in zip(known, known[1:]):
+            for i in range(a, b): out.append((lst[i][0], lst[i][1], round(lst[a][2] + (lst[b][2] - lst[a][2]) * (i - a) / (b - a))))
+        stoptimes[tid] = out + ([lst[known[-1]]] if known else [])
+    stoptimes = {k: v for k, v in stoptimes.items() if len(v) > 1}
     # horarios por frecuencia (metro): "un tren cada X min entre A y B" → un viaje por cada paso
     headway = {}
     freqs = [] if feed.get("stopsOnly") else list(read_csv(z, "frequencies.txt"))
@@ -369,16 +378,19 @@ def build_feed(feed, outdir):
     used = {s for tid in stoptimes for _, s, _ in stoptimes[tid]}
     stops = {k: v for k, v in allstops.items() if k in used}
     base = os.path.join(outdir, "data", feed["id"]); os.makedirs(base, exist_ok=True)
+    # si la red no tiene datos en directo por viaje, los identificadores largos sobran: se acortan y la descarga pesa mucho menos
+    short_ids = not feed.get("url") and not feed.get("tripUpdates")
+    name = {tid: format(i, "x") for i, tid in enumerate(stoptimes)} if short_ids else {tid: tid for tid in stoptimes}
     info_days, kb = {}, 0
     for i in (1, 2):
         day, prev = days[i], days[i - 1]
-        table = {tid: (tid, stoptimes[tid], 0) for tid in stoptimes if trip_svc[tid] in svc[day]}
+        table = {name[tid]: (tid, stoptimes[tid], 0) for tid in stoptimes if trip_svc[tid] in svc[day]}
         n_today = len(table)
         if feed.get("stopsOnly"): info_days[day.isoformat()] = [0, n_today]; continue
         # viajes de ayer que siguen en marcha pasada la medianoche
         for tid in stoptimes:
             if trip_svc[tid] in svc[prev] and stoptimes[tid][-1][2] > 86400:
-                table[tid if tid not in table else tid + "~"] = (tid, stoptimes[tid], 86400)
+                table[name[tid] if name[tid] not in table else name[tid] + "~"] = (tid, stoptimes[tid], 86400)
         total = sum(len(v[1]) for v in table.values()); n = max(1, -(-total // 15000))
         tsh = [dict() for _ in range(n)]; ssh = [dict() for _ in range(n)]
         for key, (tid, lst, off) in table.items():
@@ -387,7 +399,7 @@ def build_feed(feed, outdir):
             tsh[bucket(key, n)][key] = [rid, head, short, [[s, t - off] for _, s, t in lst]] + hw
             # alias por número de tren (p. ej. "#23526") para cuando el tiempo real usa otro id de viaje
             num = short or (re.findall(r"\d{4,6}", tid) or [None])[0]
-            if num and not off: tsh[bucket("#" + num, n)].setdefault("#" + num, key)
+            if num and not off and not short_ids: tsh[bucket("#" + num, n)].setdefault("#" + num, key)
             for _, s, t in lst[:-1]:  # la última parada no es una salida
                 if t >= off: ssh[bucket(s, n)].setdefault(s, []).append([t - off, key, rid, head] + hw)
         for d in ssh:
@@ -431,6 +443,7 @@ def build_feed(feed, outdir):
     if lons[len(lons) // 2] < -13: info["tz"] = "Atlantic/Canary"
     if feed.get("stopsOnly"): info["stopsOnly"] = True
     if stale: info["stale"] = stale
+    if interp > 0.02 * len(trips): info["interp"] = True
     if feed.get("via"): info["via"], info["version"] = feed["via"], feed.get("version")
     return info
 

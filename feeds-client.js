@@ -90,8 +90,12 @@
         if (feed.format === 'json') { const j = await res.json(); ents = j.entity || j.entities || []; }
         else ents = decodePB(await res.arrayBuffer());
         feed._proxy = i;
-        return { list: ents.map(e => normalize(feed, e)).filter(Boolean), via: i ? 'proxy' : 'directo' };
-      } catch (e) { lastErr = e; }
+        let list = ents.map(e => normalize(feed, e)).filter(Boolean);
+        // solo posiciones actuales: fuera los vehículos que llevan más de 15 min sin avisar respecto al resto de su red
+        const last = list.reduce((m, v) => Math.max(m, v.ts), 0); list = list.filter(v => v.ts > last - 15 * 60e3);
+        if (last && Date.now() - last > 90 * 60e3) throw new Error('STOP' + last);
+        return { list, via: i ? 'proxy' : 'directo' };
+      } catch (e) { if (/^STOP/.test(e.message)) throw new Error('sus datos en directo están parados desde el ' + new Date(+e.message.slice(4)).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })); lastErr = e; }
     }
     throw new Error(lastStatus === 401 || lastStatus === 403 ? 'el operador pide clave o bloquea el acceso' : lastStatus === 404 ? 'dirección de datos no encontrada' : 'no responde ahora mismo');
   }
@@ -143,9 +147,12 @@
     start(feeds, onData, onError) {
       feeds.filter(f => f.url).forEach((f, k) => {
         const tick = async () => {
-          try { const r = await fetchFeed(f); onData(f.id, r.list, r.via); }
-          catch (e) { onError(f.id, e.name === 'TimeoutError' ? 'tiempo agotado' : (e.message || 'error de red')); }
-          setTimeout(tick, (f.interval || 30) * 1000);
+          // en segundo plano no se gastan datos; si un operador falla, se le pregunta cada vez menos (hasta 5 min)
+          if (!document.hidden) {
+            try { const r = await fetchFeed(f); f._fails = 0; onData(f.id, r.list, r.via); }
+            catch (e) { f._fails = (f._fails || 0) + 1; onError(f.id, e.name === 'TimeoutError' ? 'tiempo agotado' : (e.message || 'error de red')); }
+          }
+          setTimeout(tick, document.hidden ? 5000 : Math.min(300, (f.interval || 30) * 2 ** Math.min(4, f._fails || 0)) * 1000);
         };
         setTimeout(tick, k * 400);
       });

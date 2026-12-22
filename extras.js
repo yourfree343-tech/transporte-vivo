@@ -99,9 +99,9 @@
     const d = $('detail');
     const list = visibleAlerts();
     const groups = {};
-    for (const a of list) { const tag = (a.text.match(/^#(\w+)/) || [, 'Renfe'])[1].replace(/^(Mad|Bcn|Rod|Val|Sev|Mal|Bil|Ast|San|Mur|Zar|Cad|Sss)(.*)$/i, (m, x) => ({ mad: 'Madrid', bcn: 'Barcelona', rod: 'Rodalies', val: 'Valencia', sev: 'Sevilla', mal: 'Málaga', bil: 'Bilbao', ast: 'Asturias', san: 'Santander', mur: 'Murcia', zar: 'Zaragoza', cad: 'Cádiz', sss: 'San Sebastián' })[x.toLowerCase()] || x); (groups[tag] = groups[tag] || []).push(a); }
+    for (const a of list) { const tag = (a.text.match(/^#(\w+)/) || [, feeds.get(a.feed).name.replace(/ (Cercanías|\/).*/, '')])[1].replace(/^(Mad|Bcn|Rod|Val|Sev|Mal|Bil|Ast|San|Mur|Zar|Cad|Sss)(.*)$/i, (m, x) => ({ mad: 'Madrid', bcn: 'Barcelona', rod: 'Rodalies', val: 'Valencia', sev: 'Sevilla', mal: 'Málaga', bil: 'Bilbao', ast: 'Asturias', san: 'Santander', mur: 'Murcia', zar: 'Zaragoza', cad: 'Cádiz', sss: 'San Sebastián' })[x.toLowerCase()] || x); (groups[tag] = groups[tag] || []).push(a); }
     const toggle = hasFavs() ? `<div class="feed ${alertFav ? 'on' : ''}" id="alertFavRow"><span class="ic" style="background:rgba(245,158,11,.18)">⭐</span><div class="nm">Solo mis favoritas<em>${alertFav ? `Avisos de tus líneas y estaciones (${list.length} de ${ALERTS.length})` : `Todos los avisos (${ALERTS.length})`}</em></div><span class="sw"></span></div>` : `<p class="muted">Guarda líneas o estaciones como favoritas para ver solo sus avisos.</p>`;
-    d.innerHTML = `<div class="dh"><h2>⚠️ Avisos (${list.length})</h2><button class="x" id="closeBtn">✕</button></div><div class="sub">Incidencias y cambios de servicio publicados por Renfe</div>` + toggle +
+    d.innerHTML = `<div class="dh"><h2>⚠️ Avisos (${list.length})</h2><button class="x" id="closeBtn">✕</button></div><div class="sub">Incidencias y cambios de servicio publicados por los operadores</div>` + toggle +
       (list.length ? Object.keys(groups).sort().map(g => `<div class="sect">${esc(g)} · ${groups[g].length}</div>` + groups[g].map(alertHTML).join('')).join('') : `<p class="muted">${alertFav && hasFavs() ? 'Ningún aviso afecta ahora a tus líneas ni estaciones favoritas. 👍' : 'No hay avisos ahora mismo.'}</p>`);
     $('closeBtn').onclick = () => select(null);
     const tr = $('alertFavRow'); if (tr) tr.onclick = () => { alertFav = !alertFav; try { localStorage.setItem('tv-alertfav', alertFav ? '1' : '0'); } catch {} renderActions(); openAlerts(); };
@@ -115,7 +115,6 @@
   async function renderFavs() {
     const box = $('favs'); if (!box) return;
     if (!FAVS.length) { box.innerHTML = ''; return; }
-    const now = nowSec();
     const cards = await Promise.all(FAVS.map(async fv => {
       if (!feeds.has(fv.feed)) return '';
       await TT.ensure(fv.feed);
@@ -124,7 +123,7 @@
         if (lv && lv.length) return `<div class="fav" data-f="${fv.feed}" data-s="${esc(fv.sid)}"><h4><span>⭐ ${esc(fv.name)}</span><span class="muted">🟢 en directo</span></h4>` +
           lv.slice(0, 3).map(x => `<div class="mini"><span class="tm">${minsTo(x.t)}</span>${chip(fv.feed, x.rid, x.line)}<span class="hd">${esc(titleCase(x.dest))}</span></div>`).join('') + `</div>`;
       }
-      const deps = (await TT.departures(fv.feed, fv.sid)) || [];
+      const deps = (await TT.departures(fv.feed, fv.sid)) || [], now = nowSec(fv.feed);
       const next = deps.map(([t, tid, rid, hd, hw]) => { const tu = TT.delay(fv.feed, tid); return { t, rid, hd, hw, d: tu ? tu.delay : null }; }).filter(x => x.t + (x.d || 0) >= now - 30).slice(0, 3);
       return `<div class="fav" data-f="${fv.feed}" data-s="${esc(fv.sid)}"><h4><span>⭐ ${esc(fv.name)}</span><span class="muted">${ICON[feeds.get(fv.feed).type] || ''}</span></h4>` +
         (next.length ? next.map(x => `<div class="mini"><span class="tm">${x.hw ? '≈' : ''}${fmtT(x.t)}</span>${chip(fv.feed, x.rid)}<span class="hd">${esc(x.hd)}</span>${x.d != null ? delayTxt(x.d) : ''}</div>`).join('') : `<div class="muted">${TT.stopsOf(fv.feed) ? 'Sin más salidas hoy' : 'Cargando…'}</div>`) + `</div>`;
@@ -140,72 +139,6 @@
     const n = visibleAlerts().length, mine = alertFav && hasFavs();
     $('actions').innerHTML = `<button class="act ${n ? 'warn' : ''}" id="alertBtn" style="grid-column:1/-1"><span>⚠️</span><div>Avisos<b>${n ? n + (mine ? ' en tus favoritas' : ' activos') : (mine ? 'Nada en tus favoritas' : 'Sin avisos')}</b></div></button>`;
     $('alertBtn').onclick = openAlerts;
-  }
-
-  // ======================= CÓMO LLEGAR (A → B) =======================
-  let plan = { from: null, to: null }; // {name, refs:[[fid,sid]]}
-  function stationIndex() {
-    const idx = new Map(); const seen = new Set();
-    for (const [fid, f] of feeds) {
-      const md = TT.stopsOf(fid); if (!md || seen.has(md)) continue; seen.add(md);
-      for (const sid in md.stops) { const nm = md.stops[sid][0]; const k = nm.toLowerCase(); if (!idx.has(k)) idx.set(k, { name: nm, refs: [] }); idx.get(k).refs.push([fid, sid]); }
-    }
-    return idx;
-  }
-  const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  function openPlanner(pre) {
-    selected = null; selStation = null; follow = false; clearHi();
-    if (pre) plan.from = pre;
-    showHome(false); $('body').scrollTop = 0; if (SHEET.state !== 'full') SHEET.set('full');
-    const d = $('detail');
-    d.innerHTML = `<div class="dh"><h2>🧭 Cómo llegar</h2><button class="x" id="closeBtn">✕</button></div>
-      <div class="sub">Trenes, metros y buses directos para hoy, con su retraso</div>
-      <div class="plan">
-        <label>Desde</label><div class="inp"><input id="pFrom" placeholder="Estación de salida" autocomplete="off" value="${esc(plan.from ? plan.from.name : '')}"><div class="sug" id="sFrom"></div></div>
-        <button class="swap" id="pSwap">⇅ Intercambiar</button>
-        <label>Hasta</label><div class="inp"><input id="pTo" placeholder="Estación de llegada" autocomplete="off" value="${esc(plan.to ? plan.to.name : '')}"><div class="sug" id="sTo"></div></div>
-      </div><div id="pRes"></div>`;
-    $('closeBtn').onclick = () => select(null);
-    const wire = (inp, sug, key) => {
-      const show = () => {
-        const q = norm(inp.value.trim()); if (q.length < 2) { sug.style.display = 'none'; return; }
-        const list = [...stationIndex().values()].filter(x => norm(x.name).includes(q)).sort((a, b) => norm(a.name).indexOf(q) - norm(b.name).indexOf(q) || a.name.length - b.name.length).slice(0, 12);
-        sug.innerHTML = list.map((x, i) => `<div data-i="${i}">🚉 ${esc(x.name)} <span class="muted">· ${[...new Set(x.refs.map(r => feeds.get(r[0]).name))].slice(0, 2).join(', ')}</span></div>`).join('') || '<div class="muted">Sin resultados</div>';
-        sug.style.display = 'block'; sug._list = list;
-      };
-      inp.addEventListener('input', show); inp.addEventListener('focus', () => { inp.select(); show(); });
-      sug.addEventListener('click', e => { const el = e.target.closest('[data-i]'); if (!el) return; plan[key] = sug._list[+el.dataset.i]; inp.value = plan[key].name; sug.style.display = 'none'; inp.blur(); compute(); });
-    };
-    wire($('pFrom'), $('sFrom'), 'from'); wire($('pTo'), $('sTo'), 'to');
-    $('pSwap').onclick = () => { [plan.from, plan.to] = [plan.to, plan.from]; openPlanner(); };
-    compute();
-  }
-  async function compute() {
-    const res = $('pRes'); if (!res) return;
-    if (!plan.from || !plan.to) { res.innerHTML = `<p class="muted" style="margin-top:14px">Elige las dos estaciones. Funciona dentro de la misma red (por ejemplo, entre dos estaciones de Cercanías o de AVE y Larga Distancia).</p>`; return; }
-    res.innerHTML = `<p class="muted" style="margin-top:14px">Buscando trenes…</p>`;
-    const now = nowSec(), out = [];
-    for (const [fid, osid] of plan.from.refs) {
-      const dests = new Set(plan.to.refs.filter(r => r[0] === fid).map(r => r[1])); if (!dests.size) continue;
-      const deps = ((await TT.departures(fid, osid)) || []).filter(([t]) => t >= now - 300).slice(0, 60);
-      await Promise.all(deps.map(async ([t, tid, rid, hd]) => {
-        const tr = await TT.trip(fid, tid); if (!tr) return;
-        const st = tr.rec[3], i = st.findIndex(([s]) => s === osid); if (i < 0) return;
-        const j = st.findIndex(([s], k) => k > i && dests.has(s)); if (j < 0) return;
-        const tu = TT.delay(fid, tid); const dl = tu ? tu.delay : null;
-        if (t + (dl || 0) < now - 60) return;
-        out.push({ fid, tid, rid, hd, dep: t, arr: st[j][1], dl, stops: j - i });
-      }));
-    }
-    out.sort((a, b) => a.dep - b.dep);
-    const live = new Map(); for (const v of vehicles.values()) if (v.trip) live.set(v.feed + v.trip, v.id);
-    res.innerHTML = `<div class="sect">Próximos directos</div>` + (out.length ? out.slice(0, 12).map(x => {
-      const mins = Math.round((x.arr - x.dep) / 60);
-      return `<div class="trip" data-v="${live.get(x.fid + x.tid) || ''}"><div class="t">${fmtT(x.dep)}<small>sale</small></div>
-        <div class="mid"><div>${chip(x.fid, x.rid)} ${esc(x.hd)}</div><div class="muted">${mins} min · ${x.stops} parada${x.stops > 1 ? 's' : ''}${x.dl != null ? ' · ' + delayTxt(x.dl) : ''}</div></div>
-        <div class="t">${fmtT(x.arr + (x.dl > 60 ? x.dl : 0))}<small>llega</small></div>${live.has(x.fid + x.tid) ? '<span class="live-dot"></span>' : ''}</div>`;
-    }).join('') : `<p class="muted">No hay trenes directos entre estas estaciones el resto del día.</p>`);
-    res.querySelectorAll('.trip').forEach(el => el.onclick = () => { if (el.dataset.v) { select(el.dataset.v); flyVisible(vehicles.get(el.dataset.v).cur, 14); } });
   }
 
   // ======================= LLEGADAS EN DIRECTO (CRTM: Metro y Metro Ligero) =======================
